@@ -9,6 +9,11 @@ function score_test_pid_candidates(target, input_dir, workdir, pids, metadata;
 end
 
 mktempdir() do tmp
+    regenerated = Ref(0)
+    regenerate_thoraxe = (input, run_root; kwargs...) -> begin
+        regenerated[] += 1
+        write_fake_thoraxe_dir(joinpath(run_root, "thoraxe"))
+    end
     fasta = joinpath(tmp, "candidate.fasta")
     write(fasta, ">ENSG\nA-C\n>ORTHO1\nABC\n")
     msa = Iduna.ThorAxeMSA.read_file(fasta, Iduna.ThorAxeMSA.FASTA)
@@ -46,7 +51,7 @@ mktempdir() do tmp
             ensembl_gene_id = "ENSG",
             transcript_id = "ENST"),
         joinpath(tmp, "input"), tmp, 60.0, nothing, 0;
-        keep_thoraxe_dir = true) ==
+        keep_thoraxe_dir = true, thoraxe_fn = regenerate_thoraxe) ==
           (paths.fasta_path, paths.stockholm_path, thoraxe_dir)
 
     kept_paths = Iduna.ThorAxeMSA._pid_sample_paths(tmp, 90.0, 0)
@@ -61,9 +66,10 @@ mktempdir() do tmp
             transcript_id = "ENST"),
         joinpath(tmp, "input"), tmp, kept_paths, kept_thoraxe_dir,
         joinpath(kept_thoraxe_dir, "path_table.csv"), 90.0, nothing, 0,
-        command -> nothing, false) ==
+        command -> nothing, false, regenerate_thoraxe) ==
           (kept_paths.fasta_path, kept_paths.stockholm_path, kept_thoraxe_dir)
     @test isfile(kept_paths.stockholm_path)
+    @test regenerated[] == 2
 
     fake_calls = Ref(0)
     fake_thoraxe = (input_dir, run_root; identity, specieslist, phylosofs,
@@ -109,7 +115,7 @@ mktempdir() do tmp
             input_kind = :ensembl_transcript,
             ensembl_gene_id = "ENSG",
             transcript_id = "ENST"),
-        joinpath(tmp, "input"), tmp, generated_pid, nothing)
+        joinpath(tmp, "input"), tmp, generated_pid, nothing; thoraxe_fn = regenerate_thoraxe)
     @test generated_candidate.fasta_path == generated_paths.fasta_path
     @test generated_candidate.stockholm_path == generated_paths.stockholm_path
     @test generated_candidate.thoraxe_dir == generated_thoraxe_dir
@@ -143,7 +149,8 @@ mktempdir() do tmp
         specieslist_filter = false,
         biomart_datasets_filter = false)
     zero_sample_row = only(score_test_pid_candidates(
-        scoring_target, scoring_input, tmp, [zero_sample_pid], zero_sample_metadata))
+        scoring_target, scoring_input, tmp, [zero_sample_pid], zero_sample_metadata;
+        thoraxe_fn = regenerate_thoraxe))
     @test zero_sample_row.pid == zero_sample_pid
     @test zero_sample_row.eligible
     @test zero_sample_row.selection_mode == "all_candidates"
@@ -179,8 +186,7 @@ mktempdir() do tmp
         :info, r"Skipping ineligible ThorAxe PID candidate") match_mode=:any begin
         only(score_test_pid_candidates(
             invalid_target, scoring_input, tmp, [cached_invalid_pid], cached_invalid_metadata;
-            thoraxe_fn = (
-                args...; kwargs...) -> error("Cached candidate must not rerun ThorAxe.")))
+            thoraxe_fn = regenerate_thoraxe))
     end
     @test cached_invalid_row.pid == cached_invalid_pid
     @test !cached_invalid_row.eligible
