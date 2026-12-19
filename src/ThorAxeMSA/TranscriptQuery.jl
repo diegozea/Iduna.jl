@@ -11,14 +11,15 @@ function _run_transcript_query_once(gene_core::AbstractString,
         runner::Function = _thoraxe_runner(stdout_log, stderr_log))
     _orthology_relationships(orthology)
     _with_thoraxe_lock() do
+        list = _normalized_specieslist(specieslist)
         cd(workdir) do
             if species === nothing
                 ThorAxe.transcript_query(
-                    gene_core; orthology = orthology, specieslist = specieslist, runner = runner)
+                    gene_core; orthology = orthology, specieslist = list, runner = runner)
             else
                 ThorAxe.transcript_query(
                     gene_core; species = species, orthology = orthology,
-                    specieslist = specieslist, runner = runner)
+                    specieslist = list, runner = runner)
             end
         end
     end
@@ -170,7 +171,6 @@ function _run_transcript_query_stage!(target::ResolvedTarget,
         workdir::AbstractString,
         input_dir::AbstractString,
         metadata;
-        specieslist::Union{Nothing, AbstractString},
         max_retries::Integer,
         orthology::AbstractString,
         transcript_query_runner::Union{Nothing, Function},
@@ -184,7 +184,6 @@ function _run_transcript_query_stage!(target::ResolvedTarget,
     stderr_log = joinpath(logs, "transcript_query_stderr.log")
     species = _normalize_species_name(target.species)
     attempts = max(Int(max_retries), 1)
-    active_specieslist = _normalized_specieslist(specieslist)
     run_details = (;
         species,
         attempts,
@@ -196,7 +195,7 @@ function _run_transcript_query_stage!(target::ResolvedTarget,
         runner = transcript_query_runner === nothing ?
                  thoraxe_runner_factory(stdout_log, stderr_log) : transcript_query_runner
         _run_transcript_query_with_retries!(
-            tmp_gene_dir, gene_core, query_workdir, species, active_specieslist,
+            tmp_gene_dir, gene_core, query_workdir, species, metadata.specieslist,
             attempts, stdout_log, stderr_log;
             orthology,
             runner,
@@ -252,7 +251,6 @@ function _ensure_transcript_query(target::ResolvedTarget, workdir::AbstractStrin
     try
         _write_thoraxe_input_state(workdir, input_dir, :running, identity; action)
         return _run_transcript_query_stage!(target, workdir, input_dir, metadata;
-            specieslist,
             max_retries,
             orthology,
             transcript_query_runner,

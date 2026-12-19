@@ -4,8 +4,16 @@
 function _normalized_specieslist(specieslist::Union{Nothing, AbstractString})
     specieslist === nothing && return nothing
     stripped = strip(String(specieslist))
-    return isempty(stripped) ? nothing : stripped
+    isempty(stripped) && return nothing
+    # Resolve files in the caller's directory before transcript_query changes it.
+    # Comma lists and single names must stay literal.
+    if !isabspath(stripped) && !occursin(',', stripped) && isfile(stripped)
+        return abspath(stripped)
+    end
+    return stripped
 end
+
+_specieslist_file(value::AbstractString) = isabspath(value) && isfile(value)
 
 function _resolve_specieslist_preset(specieslist::AbstractString)
     stripped = strip(String(specieslist))
@@ -21,7 +29,7 @@ function _resolve_specieslist_preset(specieslist::AbstractString)
             input = stripped)
     end
     return (;
-        specieslist = stripped,
+        specieslist = _normalized_specieslist(stripped),
         mode = :explicit,
         input = stripped)
 end
@@ -32,12 +40,12 @@ function _log_specieslist_choice(resolved)
         @info "Using Ases default ThorAxe species list." n_species=length(_ASES_DEFAULT_SPECIES) specieslist
     elseif resolved.mode === :all
         @info "Using unrestricted ThorAxe species selection." specieslist=resolved.input
+    elseif _specieslist_file(specieslist)
+        summary = _specieslist_log_summary(specieslist)
+        @info "Using ThorAxe species list file." specieslist_path=specieslist n_species=summary.n_species specieslist_preview=summary.specieslist_preview
     elseif occursin(',', specieslist)
         summary = _specieslist_log_summary(specieslist)
         @info "Using explicit ThorAxe species list." n_species=summary.n_species specieslist_preview=summary.specieslist_preview
-    elseif isfile(specieslist)
-        summary = _specieslist_log_summary(specieslist)
-        @info "Using ThorAxe species list file." specieslist_path=specieslist n_species=summary.n_species specieslist_preview=summary.specieslist_preview
     else
         species = only(_parse_specieslist(specieslist))
         @info "Using explicit ThorAxe species." species
@@ -77,10 +85,10 @@ function _parse_specieslist(specieslist::Union{Nothing, AbstractString})
 
     raw_species = String[]
     # The same option accepts a comma list, a file path, or one species name.
-    if occursin(',', normalized)
-        append!(raw_species, split(normalized, ','))
-    elseif isfile(normalized)
+    if _specieslist_file(normalized)
         append!(raw_species, readlines(normalized))
+    elseif occursin(',', normalized)
+        append!(raw_species, split(normalized, ','))
     else
         push!(raw_species, normalized)
     end

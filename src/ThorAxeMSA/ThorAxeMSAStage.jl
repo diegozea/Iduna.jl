@@ -364,7 +364,8 @@ Run or reuse the ThorAxe input and MSA stages for one resolved target.
   Accepted presets are `"ases"` for the default curated set used on the Ases
   webserver, and `"all"` or `""` for unrestricted ThorAxe species selection.
   Other values are treated as a species-list file path, a comma-separated species
-  list, or one species name.
+  list, or one species name. Relative file paths are resolved in the caller's
+  directory before computing the fingerprint and invoking the runner.
 - `cached_thoraxe_input_dir = nothing`: existing transcript-query bundle to copy
   and reuse. When `nothing`, Iduna runs transcript-query to build the input
   bundle.

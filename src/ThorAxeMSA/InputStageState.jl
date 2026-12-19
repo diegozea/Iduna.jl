@@ -119,11 +119,12 @@ function _expected_transcript_query_metadata(target::ResolvedTarget;
         source_fingerprint::Union{Nothing, AbstractString} = nothing,
         implementation = _thoraxe_implementation_identity(),
         tool_identity = nothing)
+    specieslist = _normalized_specieslist(specieslist)
     return (;
         gene_id = target.ensembl_gene_id,
         transcript_id = target.transcript_id,
         species = _normalize_species_name(target.species),
-        specieslist = _normalized_specieslist(specieslist),
+        specieslist,
         specieslist_fingerprint = _specieslist_identity_hash(specieslist),
         orthology = String(orthology),
         source_kind = String(source_kind),
@@ -138,7 +139,7 @@ end
 function _specieslist_identity_hash(specieslist::Union{Nothing, AbstractString})
     value = _normalized_specieslist(specieslist)
     return _inspect_thoraxe_identity() do
-        content = value !== nothing && isfile(value) ? _file_sha256(value) : nothing
+        content = value !== nothing && _specieslist_file(value) ? _file_sha256(value) : nothing
         _identity_hash((; value, content))
     end
 end
