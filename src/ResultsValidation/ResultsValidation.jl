@@ -14,7 +14,7 @@ using MIToS.MSA: A3M, AbstractMultipleSequenceAlignment, FASTA, Stockholm,
 
 using ..Utils: ExpansionResult, ResolvedTarget, SeedSelection, ValidationResult,
                _relative_artifact_path, _resolve_artifact_path, format_pid_dir,
-               protein_alignment_stats, sequence_name_variants, safe_rm,
+               protein_alignment_stats, safe_rm,
                _classify_stage_state, _file_sha256, _read_stage_state,
                _write_stage_state
 
@@ -142,14 +142,18 @@ end
 # Query Sequence Comparison
 # -------------------------
 
+# Only a numeric version is optional. Keep other dotted text as part of the ID.
+function _query_identifier(name::AbstractString)
+    return replace(name, r"^[0-9]+\|" => "", r"\.[0-9]+\z" => "")
+end
+
 function _resolve_query_name(msa::AbstractMultipleSequenceAlignment,
         gene_id::AbstractString,
         transcript_id::AbstractString)
-    requested = Set(variant for id in (gene_id, transcript_id)
-    for variant in sequence_name_variants(id))
+    requested = (_query_identifier(gene_id), _query_identifier(transcript_id))
     matches = [String(name)
                for name in sequencenames(msa)
-               if any(in(requested), sequence_name_variants(name))]
+               if _query_identifier(name) in requested]
     length(matches) == 1 ||
         error("Expected exactly one query matching $(gene_id) or $(transcript_id); found $(length(matches)).")
     return only(matches)
@@ -246,7 +250,7 @@ function _validation_identity(target::ResolvedTarget,
         expansion::_MaybeExpansion,
         paths)
     return (;
-        validation_contract = 2,
+        validation_contract = 3,
         target = (;
             input_id = target.input_id,
             input_kind = String(target.input_kind),
@@ -492,6 +496,7 @@ end
 Compute validation statistics for one seed and its optional expansion.
 
 Each alignment must contain exactly one row matching the requested gene or transcript.
+Matching ignores a numeric prefix followed by `|` and a final numeric version such as `.2`.
 Missing or ambiguous query rows cause an error, including when no UniProt reference
 was supplied. A UniProt comparison is reported only when its reference is available.
 

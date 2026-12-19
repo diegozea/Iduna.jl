@@ -211,6 +211,11 @@ end
             ("gene", "ENSG1 ACDE\nother ACDF\n", true),
             ("transcript", "ENST1 ACDE\nother ACDF\n", true),
             ("variant", "1|ENSG1.2 ACDE\nother ACDF\n", true),
+            ("annotation", "ENSG1.backup ACDE\nother ACDF\n", false),
+            ("partial", "1|ENST1.2old ACDE\nother ACDF\n", false),
+            ("double_version", "ENSG1.2.3 ACDE\nother ACDF\n", false),
+            ("empty_prefix", "|ENSG1 ACDE\nother ACDF\n", false),
+            ("distinct", "ENSG1.backup ACDF\n12|ENST1.34 ACDE\n", true),
             ("ambiguous", "1|ENSG1.2 ACDE\n2|ENSG1.3 ACDE\n", false),
             ("two_ids", "ENSG1 ACDE\nENST1 ACDE\n", false))
             sto = joinpath(tmp, "$(label).sto")
@@ -256,15 +261,21 @@ end
         @test (row.aln_insertions, row.aln_deletions) == (1, 0)
         @test occursin("insertions=1", read(result.query_vs_uniprot_path, String))
 
-        # A pre-fix completion record must not reuse reversed saved diagnostics.
+        # Rebuild records with reversed diagnostics or overly broad ID matching.
         workdir = joinpath(tmp, "indel")
         stage_dir = Iduna.ResultsValidation._validation_dir(workdir, seed)
-        state = Iduna.Utils._read_stage_state(stage_dir)
-        delete!(state["identity"], "validation_contract")
-        state["identity_hash"] = Iduna.Utils._identity_hash(state["identity"])
-        Iduna.Utils.write_json(Iduna.Utils._stage_state_path(stage_dir), state)
-        rebuilt = Iduna.ResultsValidation.validate_results(target, seed, nothing, workdir)
-        @test (rebuilt.aln_insertions, rebuilt.aln_deletions) == (1, 0)
-        @test Iduna.Utils._read_stage_state(stage_dir)["action"] == "rebuild"
+        for contract in (nothing, 2)
+            state = Iduna.Utils._read_stage_state(stage_dir)
+            if contract === nothing
+                delete!(state["identity"], "validation_contract")
+            else
+                state["identity"]["validation_contract"] = contract
+            end
+            state["identity_hash"] = Iduna.Utils._identity_hash(state["identity"])
+            Iduna.Utils.write_json(Iduna.Utils._stage_state_path(stage_dir), state)
+            rebuilt = Iduna.ResultsValidation.validate_results(target, seed, nothing, workdir)
+            @test (rebuilt.aln_insertions, rebuilt.aln_deletions) == (1, 0)
+            @test Iduna.Utils._read_stage_state(stage_dir)["action"] == "rebuild"
+        end
     end
 end
