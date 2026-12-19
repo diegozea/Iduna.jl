@@ -1,4 +1,4 @@
-const _ALIGNMENT_CACHE_SCHEMA_VERSION = 3
+const _ALIGNMENT_CACHE_SCHEMA_VERSION = 4
 
 _aligner_cache_label(fn) = string(typeof(fn), "|", hash(fn))
 
@@ -114,6 +114,25 @@ function _validate_alignment_output(input_records::AbstractDict, path::AbstractS
     return nothing
 end
 
+function _build_alignment(aligner_fn::Function, input_fasta::AbstractString,
+        output_fasta::AbstractString; kwargs...)
+    input_records = _alignment_fasta_records(input_fasta)
+    # A callback returning nothing must actually write this run's output. Keep any
+    # previous file intact until its validated replacement is ready to publish.
+    return mktempdir(dirname(output_fasta)) do staging
+        destination = joinpath(staging, basename(output_fasta))
+        result = aligner_fn(input_fasta, destination; kwargs...)
+        path = _alignment_result_path(result, destination)
+        isfile(path) || error("Aligner did not write the expected MSA FASTA at $(path).")
+        samefile(path, output_fasta) &&
+            error("Aligner returned the previous output instead of a fresh file.")
+        _validate_alignment_output(input_records, path)
+        # Explicit alternate paths outside staging belong to the callback.
+        _is_within_directory(path, staging) || return path
+        return Base.rename(path, output_fasta)
+    end
+end
+
 function _run_aligner(aligner_fn::Function,
         input_fasta::AbstractString,
         output_fasta::AbstractString;
@@ -129,11 +148,8 @@ function _run_aligner(aligner_fn::Function,
     mkpath(dirname(output_fasta))
     # A failed writer must not leave its partial output certified by an older success.
     rm(_alignment_cache_path(output_fasta); force = true)
-    input_records = _alignment_fasta_records(input_fasta)
-    result = aligner_fn(input_fasta, output_fasta; logs_dir, run_label, aligner_args)
-    path = _alignment_result_path(result, output_fasta)
-    isfile(path) || error("Aligner did not write the expected MSA FASTA at $(path).")
-    _validate_alignment_output(input_records, path)
+    path = _build_alignment(aligner_fn, input_fasta, output_fasta;
+        logs_dir, run_label, aligner_args)
     _write_alignment_cache(output_fasta, path, identity)
     return path
 end

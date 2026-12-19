@@ -100,6 +100,13 @@ The wrapper receives an unaligned FASTA and must write an aligned FASTA. It can
 return the output path, return `nothing`, or return a named tuple with a
 `fasta_path` field.
 
+Each invocation gets a fresh temporary output path. Write the file there even
+when rebuilding an existing result. Iduna validates the file before replacing
+the published output. If a wrapper explicitly returns a path outside the
+temporary directory, the wrapper is responsible for providing a current file
+at that path. Iduna validates it in place. Returning the previous published
+output as a substitute for a new file raises an error.
+
 EPLI sets these arguments when it calls the wrapper:
 
 - `input_fasta`: unaligned FASTA for this run. It can contain the full input set

@@ -643,9 +643,11 @@ end
         @test run_cached() == output
 
         cache_path = Iduna.EPLI._alignment_cache_path(output)
+        schema = Iduna.EPLI._ALIGNMENT_CACHE_SCHEMA_VERSION
         for change in (
             state -> delete!(state, "schema_version"),
-            state -> (state["schema_version"] = 3.0),
+            state -> (state["schema_version"] = Float64(schema)),
+            state -> (state["schema_version"] = schema - 1),
             state -> delete!(state, "output_sha256"),
             state -> (state["output_sha256"] = [1, 2]),
             state -> (state["alignment_path"] = "missing.fasta"),
