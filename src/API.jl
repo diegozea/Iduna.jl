@@ -737,7 +737,6 @@ _maybe_int_result(value) = value === nothing ? nothing : Int(value)
 _maybe_float_result(value) = value === nothing ? nothing : Float64(value)
 _maybe_bool_result(value) = value === nothing ? nothing : Bool(value)
 _maybe_string_result(value) = value === nothing ? nothing : String(value)
-_missing_or_float_result(value) = value === nothing ? missing : Float64(value)
 
 function _target_from_result_summary(summary, data, workdir::AbstractString)
     input_id = String(get(data, "input_id", get(summary, "input_id", "")))
@@ -784,9 +783,17 @@ function _load_result_target(summary, workdir::AbstractString)
     end
 end
 
+function _load_result_epli(value)
+    value === nothing && return nothing
+    # JSON booleans are distinct from numbers, even though Bool <: Real in Julia.
+    value isa Real && !(value isa Bool) ||
+        throw(ArgumentError("EPLI in result.json must be a number or null."))
+    return Utils.EPLIScore(value)
+end
+
 function _load_result_seed_record(data, workdir::AbstractString)
     data isa AbstractDict || error("ThorAxe seed record is not an object.")
-    score = Utils._optional_epli(_missing_or_float_result(get(data, "epli", nothing)))
+    score = _load_result_epli(get(data, "epli", nothing))
     reason = get(data, "epli_reason", score === nothing ? "not_recorded" : nothing)
     return Utils.SeedSelection(;
         pid = Float64(data["pid"]),

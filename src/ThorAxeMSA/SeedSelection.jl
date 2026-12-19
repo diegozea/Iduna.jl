@@ -39,10 +39,11 @@ function _candidate_score(row; allow_absent::Bool = false)
         end
         return nothing
     end
-    value isa Real || throw(ArgumentError("PID $(row.pid) has an invalid EPLI value."))
+    score = tryparse(Float64, value)
+    score === nothing && throw(ArgumentError("PID $(row.pid) has an invalid EPLI value."))
     ismissing(reason) ||
         throw(ArgumentError("An available EPLI cannot have an absence reason."))
-    return EPLIScore(value)
+    return EPLIScore(score)
 end
 
 function _parse_candidate_scores(df::DataFrame; allow_absent::Bool = false)

@@ -403,3 +403,27 @@ end
             sample_seed = UInt64(1), metadata = nothing)
     end
 end
+
+@testset "Only eligible CSV scores affect selection" begin
+    T = Iduna.ThorAxeMSA
+    mktempdir() do tmp
+        path = joinpath(tmp, "candidates.csv")
+        header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path\n"
+        valid = "10,1,true,true,7.5e1,s10.sto,s10.fa\n"
+        for token in ("NA", "invalid", "false")
+            write(path, header * valid * "20,2,false,false,$token,s20.sto,s20.fa\n")
+            @test Iduna.epli_value(T.select_best_seed(path)) === 75.0
+            @test Iduna.epli_value(only(T._selected_candidate_seeds(path))) === 75.0
+            @test Iduna.epli_value(only(T._eligible_candidate_seeds(path))) === 75.0
+
+            write(path, header * valid * "20,2,true,false,$token,s20.sto,s20.fa\n")
+            for select in (T.select_best_seed, T._selected_candidate_seeds,
+                T._eligible_candidate_seeds)
+                @test_throws "PID 20" select(path)
+            end
+        end
+        # CSV booleans must not become numbers when every cell looks boolean.
+        write(path, header * "10,1,true,true,true,s10.sto,s10.fa\n")
+        @test_throws ArgumentError T.select_best_seed(path)
+    end
+end

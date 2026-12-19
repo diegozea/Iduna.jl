@@ -7,6 +7,8 @@ const _CANDIDATE_SUMMARY_STRING_TYPES = Dict(
     :orthology => String,
     :transcript_query_fingerprint => String,
     :selection_mode => String,
+    # Parse scores only after filtering. Ineligible rows can contain arbitrary text.
+    :epli => String,
     :epli_reason => String,
     :sampling_strategy => String,
     :msa0_status => String,

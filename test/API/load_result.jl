@@ -327,3 +327,23 @@ end
         @test isempty(loaded.validations)
     end
 end
+
+@testset "load_result distinguishes JSON numbers, booleans and null" begin
+    mktempdir() do tmp
+        fixture = _write_load_result_fixture(tmp; expansion = false, validation = false)
+        data = JSON.parse(read(fixture.result_json, String))
+        record = only(data["thoraxe_msa"]["seeds"])
+        function load_seed(value)
+            record["epli"] = value
+            Iduna.Utils.write_json(fixture.result_json, data)
+            return only(Iduna.load_result(tmp).thoraxe_msa.seeds)
+        end
+        for invalid in (true, false, "1")
+            @test_throws ArgumentError load_seed(invalid)
+        end
+        @test load_seed(nothing).epli === nothing
+        for value in (0, 1, -2.5)
+            @test Iduna.epli_value(load_seed(value)) === Float64(value)
+        end
+    end
+end
