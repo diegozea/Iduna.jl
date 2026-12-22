@@ -271,6 +271,18 @@ end
     end
 end
 
+@testset "Positional SeedSelection compatibility" begin
+    fields = ("seed.sto", "seed.fa", "blocks.tsv", "summary.csv", true, "work")
+    for epli in (missing, 12.5)
+        seed = Iduna.SeedSelection(10.0, epli, fields...)
+        @test seed === Iduna.SeedSelection(; pid = 10.0, epli,
+            stockholm_path = "seed.sto", fasta_path = "seed.fa",
+            s_exon_blocks_tsv = "blocks.tsv", summary_path = "summary.csv",
+            used_fallback_dir = true, workdir = "work")
+    end
+    @test_throws ArgumentError Iduna.SeedSelection(10.0, Inf, fields...)
+end
+
 @testset "Sampled selection requires scores" begin
     T = Iduna.ThorAxeMSA
     mktempdir() do tmp

@@ -97,6 +97,13 @@ struct SeedSelection
     end
 end
 
+# Preserve the positional constructor from before epli_reason was added.
+function SeedSelection(pid, epli, stockholm_path, fasta_path, s_exon_blocks_tsv,
+        summary_path, used_fallback_dir, workdir)
+    return SeedSelection(; pid, epli, stockholm_path, fasta_path, s_exon_blocks_tsv,
+        summary_path, used_fallback_dir, workdir)
+end
+
 """
     ThorAxeMSAResult
 
