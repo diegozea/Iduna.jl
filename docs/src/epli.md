@@ -246,8 +246,8 @@ does not require counts.
 
 The summary records how many samples had no positions to compare in
 `no_comparable_samples` and how many came without counts in
-`samples_without_identity_counts`. Incomplete or malformed HHsuite output raises
-an error.
+`samples_without_identity_counts`. Missing or malformed alignment rows raise an
+error. If an optional diagnostic cannot be parsed, its cell is empty.
 
 ### Choose how each value enters the median
 
@@ -309,6 +309,10 @@ end
 
 (0.8, 3.0, 12.0)
 ```
+
+For the `RawScore` above, `normalization=:none` uses the raw value, `12.0`.
+The default `:comparable_positions` uses the attached counts, so the value
+that enters the median is `75.0` (three matches out of four).
 
 `IdentityCounts` checks that both counts are whole numbers that fit in an `Int`
 and satisfy `0 ≤ matched ≤ comparable`. `RawScore` checks that the value converts
@@ -460,6 +464,10 @@ end
 saved result had no score on record (`:not_recorded`). The reason itself can
 also be `nothing`. An empty EPLI cell in CSV or `null` in JSON means the score is
 unavailable. A measured zero is stored as a number.
+
+In `candidate_summary.csv`, write `pid_sample_count` as a nonnegative integer.
+If `selection_mode` is also present, `all_candidates` requires zero and
+`sampled_selection` requires a positive count.
 
 ## Function Reference
 
