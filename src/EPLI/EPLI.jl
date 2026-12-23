@@ -22,7 +22,7 @@ using ..Utils: EPLIScore, _finite_score, _file_sha256, _sample_indices, _sample_
                _terminal_progress_enabled,
                write_fasta, write_json
 
-export IdentityCounts, RawScore, raw_score,
+export IdentityCounts, RawScore, NormalizedScore, raw_score,
        epli_score, hhsuite_identity_score, hhsuite_profile_score
 
 include("ScoreTypes.jl")

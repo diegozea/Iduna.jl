@@ -130,7 +130,7 @@ function _parse_hhr(output::AbstractString)
 end
 
 function _identity_counts_from_codes(positions::Vector{Int}, codes::Vector{Char};
-        diagnostics = (;))
+        metadata = (;))
     length(positions) == length(codes) ||
         throw(ArgumentError("HHsuite positions and comparison symbols have different lengths."))
     all(>=(0), positions) || throw(ArgumentError("HHsuite positions cannot be negative."))
@@ -141,7 +141,7 @@ function _identity_counts_from_codes(positions::Vector{Int}, codes::Vector{Char}
         seen[pos] = get(seen, pos, false) || code == '|'
     end
     matched = count(identity, values(seen))
-    return IdentityCounts(matched, length(seen); diagnostics)
+    return IdentityCounts(matched, length(seen); metadata)
 end
 
 function _parse_hhalign_float(line::AbstractString, key::AbstractString)
@@ -213,7 +213,7 @@ Compare two MSA FASTA files with HHsuite and return identity-count fields for EP
 
 # Returns
 
-An `IdentityCounts` value with HHalign output in its `diagnostics` field.
+An `IdentityCounts` value with HHalign output in its `metadata` field.
 """
 function hhsuite_identity_score(reference_msa_fasta::AbstractString,
         sample_msa_fasta::AbstractString;
@@ -222,8 +222,8 @@ function hhsuite_identity_score(reference_msa_fasta::AbstractString,
     output = _run_hhsuite_alignment(reference_msa_fasta, sample_msa_fasta;
         logs_dir, label)
     (; positions, codes, summary) = _parse_hhr(output)
-    diagnostics = merge(summary, (; score_name = "hhsuite_identity_score"))
-    return _identity_counts_from_codes(positions, codes; diagnostics)
+    metadata = merge(summary, (; score_name = "hhsuite_identity_score"))
+    return _identity_counts_from_codes(positions, codes; metadata)
 end
 
 """
@@ -231,7 +231,7 @@ end
                           logs_dir=nothing, label="sample")
 
 Return the HHalign profile score as a `RawScore` with optional tool output in
-its `diagnostics` field.
+its `metadata` field.
 """
 function hhsuite_profile_score(reference_msa_fasta::AbstractString,
         sample_msa_fasta::AbstractString;
@@ -243,6 +243,6 @@ function hhsuite_profile_score(reference_msa_fasta::AbstractString,
     ismissing(summary.hhalign_score) &&
         error("Could not parse HHalign profile score.")
     return RawScore(summary.hhalign_score;
-        diagnostics = merge(summary, (;
+        metadata = merge(summary, (;
             score_name = "hhsuite_profile_score")))
 end

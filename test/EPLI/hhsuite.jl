@@ -48,7 +48,7 @@ end
     @test no_matches.matched_positions == 0
     empty_counts = counts(replace(block, "A-C 2" => "--- 0", "| |" => "   "))
     @test empty_counts == E.IdentityCounts(0, 0)
-    @test E._comparable_positions_normalization(empty_counts).normalized_score === 0.0
+    @test E._comparable_positions_normalization(empty_counts).value === 0.0
     for malformed in ("", "unrecognized output", "Probab=99\n",
         replace(block, "Q query" => "query"), replace(block, "T query" => "target"),
         replace(block, "          | |\n" => ""),
@@ -152,17 +152,17 @@ end
     @test ismissing(E._parse_hhalign_float("OtherScore=10", "Score"))
     for token in ("1e+", "1.2garbage", "1e999", "")
         @test ismissing(E._parse_hhalign_float("Score=$(token)", "Score"))
-        diagnostics = E._hhalign_summary("Probab=99 E-value=$(token) Score=10")
-        @test ismissing(diagnostics.e_value)
-        @test E.raw_score(E.IdentityCounts(1, 2; diagnostics)) == 1.0
-        @test E.raw_score(E.RawScore(diagnostics.hhalign_score; diagnostics)) == 10.0
+        metadata = E._hhalign_summary("Probab=99 E-value=$(token) Score=10")
+        @test ismissing(metadata.e_value)
+        @test E.raw_score(E.IdentityCounts(1, 2; metadata)) == 1.0
+        @test E.raw_score(E.RawScore(metadata.hhalign_score; metadata)) == 10.0
     end
     for (token, value) in (("nan", NaN), ("-nan", NaN), ("inf", Inf),
         ("+inf", Inf), ("-inf", -Inf))
-        diagnostics = E._hhalign_summary("Probab=99 E-value=$(token) Score=$(token)")
-        @test isequal(diagnostics.e_value, value)
-        @test isequal(diagnostics.hhalign_score, value)
-        @test E.raw_score(E.IdentityCounts(1, 2; diagnostics)) == 1.0
-        @test_throws ArgumentError E.RawScore(diagnostics.hhalign_score)
+        metadata = E._hhalign_summary("Probab=99 E-value=$(token) Score=$(token)")
+        @test isequal(metadata.e_value, value)
+        @test isequal(metadata.hhalign_score, value)
+        @test E.raw_score(E.IdentityCounts(1, 2; metadata)) == 1.0
+        @test_throws ArgumentError E.RawScore(metadata.hhalign_score)
     end
 end

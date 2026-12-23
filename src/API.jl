@@ -71,8 +71,7 @@ selected seeds, validation statistics, warnings, and status.
   reuse. When `nothing`, Iduna runs transcript-query to build the input bundle.
 - `transcript_query_retries::Integer = 2`: number of transcript-query attempts.
 - `pid_sample_count::Integer = 45`: number of species samples per PID candidate.
-  `0` disables sampling-based seed selection and carries every eligible PID
-  candidate forward.
+  At `0`, Iduna skips EPLI calculation and ranking and keeps every eligible candidate.
 - `pid_sample_fraction::Real = 0.8`: fraction of non-reference species per sample.
   Must be greater than `0` and at most `1`.
 - `pid_sample_seed = nothing`: random seed for reproducible PID sampling. When
@@ -793,11 +792,11 @@ end
 function _load_result_seed_record(data, workdir::AbstractString)
     data isa AbstractDict || error("ThorAxe seed record is not an object.")
     score = get(data, "epli", nothing)
-    reason = get(data, "epli_reason", score === nothing ? "not_recorded" : nothing)
+    reason = get(data, "missing_epli_reason", score === nothing ? "not_recorded" : nothing)
     return Utils.SeedSelection(;
         pid = _result_seed_number(data["pid"], "PID"),
         epli = score === nothing ? nothing : _result_seed_number(score, "EPLI"),
-        epli_reason = reason === nothing ? nothing : Symbol(reason),
+        missing_epli_reason = reason === nothing ? nothing : Symbol(reason),
         stockholm_path = String(data["stockholm_path"]),
         fasta_path = get(data, "fasta_path", nothing) === nothing ? nothing :
                      String(data["fasta_path"]),

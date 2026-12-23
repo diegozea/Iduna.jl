@@ -148,6 +148,7 @@ mktempdir() do tmp
     @test zero_sample_row.eligible
     @test zero_sample_row.selection_mode == "all_candidates"
     @test zero_sample_row.n_samples == 0
+    @test zero_sample_row.missing_epli_reason == "sampling_disabled"
     @test zero_sample_row.no_comparable_samples == 0
     @test zero_sample_row.samples_without_identity_counts == 0
 
@@ -183,6 +184,7 @@ mktempdir() do tmp
     end
     @test cached_invalid_row.pid == cached_invalid_pid
     @test !cached_invalid_row.eligible
+    @test cached_invalid_row.missing_epli_reason == "ineligible"
     @test cached_invalid_row.msa0_status == "invalid_msa0"
     @test occursin("indels", cached_invalid_row.msa0_issue)
 
@@ -267,6 +269,7 @@ mktempdir() do tmp
     @test isempty(read(sampled_progress_stderr, String))
     @test sampled_calls[] == 2
     @test sampled_row.epli == 88.0
+    @test ismissing(sampled_row.missing_epli_reason)
     @test sampled_row.n_samples == 1
     @test isfile(Iduna.ThorAxeMSA._pid_scores_path(tmp, sampled_pid))
 

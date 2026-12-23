@@ -348,5 +348,8 @@ end
         for value in (0, 1, -2.5)
             @test Iduna.epli_value(load_seed(value)) === Float64(value)
         end
+        record["missing_epli_reason"] = "sampling_disabled"
+        @test load_seed(nothing).missing_epli_reason === :sampling_disabled
+        @test_throws ArgumentError load_seed(1)
     end
 end

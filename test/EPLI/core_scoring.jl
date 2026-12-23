@@ -12,7 +12,7 @@ using MIToS.MSA: AnnotatedSequence
         @test ismissing(only(result.rows).normalization_score)
         @test ismissing(only(result.rows).no_comparable_positions)
 
-        counts = E.IdentityCounts(3, 4; diagnostics = (; e_value = 0.01))
+        counts = E.IdentityCounts(3, 4; metadata = (; e_value = 0.01))
         counted = (args...; kwargs...) -> counts
         result = run_score_test(input, joinpath(tmp, "counts"); score_fn = counted)
         row = only(E.CSV.File(result.scores_path))
@@ -20,13 +20,13 @@ using MIToS.MSA: AnnotatedSequence
         @test (row.matched_positions, row.comparable_positions) == (3, 4)
         @test row.e_value == 0.01
 
-        function as_tuple(value; reference_score)
+        function as_fraction(value; reference_score)
             @test value === counts
             @test reference_score === nothing
-            return (; normalized_score = 3 // 4)
+            return E.NormalizedScore(3 // 4)
         end
-        result = run_score_test(input, joinpath(tmp, "tuple");
-            score_fn = counted, normalization = as_tuple)
+        result = run_score_test(input, joinpath(tmp, "fraction");
+            score_fn = counted, normalization = as_fraction)
         @test only(result.rows).normalized_score === 0.75
         @test ismissing(only(result.rows).normalization_score)
 
@@ -77,6 +77,7 @@ end
             compute_reference_self_score = true)
         @test reference_calls[] == 1
         @test Iduna.epli_value(custom) === 150.0
+        @test all(row -> row.normalization_score === 2.0, custom.rows)
         @test custom.normalization_function == string(TypedTestNormalizer())
         @test_throws ErrorException run_score_test(input, joinpath(tmp, "disabled");
             score_fn, normalization = :self_reference, compute_reference_self_score = false)
@@ -89,7 +90,7 @@ end
     end
 end
 
-@testset "RawScore converts its input only once" begin
+@testset "Score constructors convert each input only once" begin
     E = Iduna.EPLI
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
@@ -101,16 +102,26 @@ end
         @test row.raw_score === row.normalized_score === row.epli_component === -0.0
         @test ismissing(row.normalization_score)
         @test ismissing(only(E.CSV.File(result.scores_path)).normalization_score)
+
+        reads[] = 0
+        function normalize(score; kwargs...)
+            return E.NormalizedScore(CountedReal(reads); divisor = CountedReal(reads))
+        end
+        result = run_score_test(input, joinpath(tmp, "normalized");
+            score_fn = constant_score_callback(1), normalization = normalize)
+        @test reads[] == 2
+        row = only(result.rows)
+        @test row.normalized_score === row.normalization_score === -0.0
     end
 end
 
-@testset "Scores with custom diagnostics" begin
+@testset "Scores with custom metadata" begin
     E = Iduna.EPLI
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
-        diagnostics = TestDiagnostics(Inf, :preserved)
+        metadata = TestMetadata(Inf, :preserved)
         for (matched, comparable) in ((3, 4), (0, 0))
-            score = E.IdentityCounts(matched, comparable; diagnostics)
+            score = E.IdentityCounts(matched, comparable; metadata)
             result = run_score_test(input, joinpath(tmp, "counts_$comparable");
                 score_fn = (args...; kwargs...) -> score)
             row = only(result.rows)
@@ -122,15 +133,15 @@ end
             @test row.e_value === Inf
         end
 
-        function read_diagnostics(value; reference_score)
-            @test value.diagnostics === diagnostics
-            @test reference_score.diagnostics === diagnostics
-            @test value.diagnostics.note === :preserved
-            return E.raw_score(value)
+        function read_metadata(value; reference_score)
+            @test value.metadata === metadata
+            @test reference_score.metadata === metadata
+            @test value.metadata.note === :preserved
+            return E.NormalizedScore(E.raw_score(value))
         end
-        result = run_score_test(input, joinpath(tmp, "diagnostics");
-            score_fn = (args...; kwargs...) -> E.RawScore(-2; diagnostics),
-            normalization = read_diagnostics, compute_reference_self_score = true)
+        result = run_score_test(input, joinpath(tmp, "metadata");
+            score_fn = (args...; kwargs...) -> E.RawScore(-2; metadata),
+            normalization = read_metadata, compute_reference_self_score = true)
         @test Iduna.epli_value(result) === -2.0
     end
 end
@@ -150,22 +161,21 @@ end
 
         valid = constant_score_callback(10)
         check_failure("incompatible", MethodError; score_fn = valid)
-        with_divisor(x) = (; normalized_score = 1, normalization_score = x)
-        for (name, value, expected) in (
-            ("missing", missing, TypeError),
-            ("no_value", (; normalization_score = 10), TypeError),
-            ("bad_divisor", with_divisor("bad"), TypeError),
-            ("nonfinite", NaN, ArgumentError),
-            ("infinite_divisor", with_divisor(Inf), ArgumentError))
-            check_failure("normalization_$name", expected;
+        for (name, value) in (("missing", missing), ("number", 0.75),
+            ("tuple", (; normalized_score = 1)), ("raw", E.RawScore(1)))
+            check_failure("normalization_$name", TypeError;
                 score_fn = valid, normalization = (score; kwargs...) -> value)
         end
+        check_failure("nonfinite", ArgumentError; score_fn = valid,
+            normalization = (score; kwargs...) -> E.NormalizedScore(NaN))
+        check_failure("infinite_divisor", ArgumentError; score_fn = valid,
+            normalization = (score; kwargs...) -> E.NormalizedScore(1; divisor = Inf))
 
         # A bad sample or reference must fail even when the normalizer ignores it.
         normalization_calls = Ref(0)
         function normalization(score; kwargs...)
             normalization_calls[] += 1
-            return 90
+            return E.NormalizedScore(90)
         end
         function check_bad_score(name, expected, make_score)
             for (stage, reference) in (("sample", false), ("reference", true))
@@ -184,7 +194,7 @@ end
             ("tuple", (; raw_score = 10)), ("integer", 1), ("float", 0.5),
             ("nan", NaN), ("inf", Inf), ("negative_inf", -Inf), ("overflow", big"1e1000"),
             ("nonnumeric", "bad"), ("missing", missing),
-            ("diagnostics_only", TestDiagnostics(0, :extra)))
+            ("metadata_only", TestMetadata(0, :extra)))
             check_bad_score(name, TypeError, () -> value)
         end
         @test normalization_calls[] == 0
@@ -209,15 +219,15 @@ end
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
         score = Iduna.EPLI.RawScore(Float32(-2);
-            diagnostics = (;
+            metadata = (;
                 hhalign_score = NaN, probability = missing, e_value = Inf,
                 matched_positions = 12, comparable_positions = 0,
                 custom_metadata = :preserved))
         score_fn = (reference, sample; kwargs...) -> score
         normalization = (value; kwargs...) -> begin
-            @test value.diagnostics.custom_metadata === :preserved
-            @test value.diagnostics.matched_positions == 12
-            return 150
+            @test value.metadata.custom_metadata === :preserved
+            @test value.metadata.matched_positions == 12
+            return Iduna.EPLI.NormalizedScore(150)
         end
         result = run_score_test(input, joinpath(tmp, "run"); score_fn, normalization)
         row = only(result.rows)
@@ -252,8 +262,8 @@ mktempdir() do tmp
             Iduna.EPLI.read_file(sample_msa, Iduna.EPLI.FASTA))
         return Iduna.EPLI.IdentityCounts(10 * n_sample, 100)
     end
-    normalization = (score; reference_score = nothing) -> (;
-        normalized_score = Iduna.EPLI.raw_score(score) + 1, normalization_score = -1)
+    normalization = (score; reference_score = nothing) -> Iduna.EPLI.NormalizedScore(
+        Iduna.EPLI.raw_score(score) + 1; divisor = -1)
 
     result = Iduna.EPLI.epli_score(input, joinpath(tmp, "run"), copy_aligner;
         score_fn,

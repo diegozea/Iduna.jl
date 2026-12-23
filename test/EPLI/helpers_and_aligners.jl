@@ -37,16 +37,16 @@ mktempdir() do tmp
         logs_dir,
         label = "identity")
     @test identity_score isa Iduna.EPLI.IdentityCounts
-    @test identity_score.diagnostics.score_name == "hhsuite_identity_score"
+    @test identity_score.metadata.score_name == "hhsuite_identity_score"
     @test Iduna.EPLI._comparable_positions_normalization(
-        identity_score).normalized_score == 100.0
+        identity_score).value == 100.0
     @test isfile(joinpath(logs_dir, "identity_hhalign.out"))
     @test Iduna.EPLI._hhsuite_residue_indices("A-A", 1, 2) == [1, 0, 2]
 
     profile_score = Iduna.EPLI.hhsuite_profile_score(reference, reference;
         label = "profile")
     @test Iduna.EPLI._self_reference_normalization(
-        profile_score; reference_score = profile_score).normalized_score == 100.0
+        profile_score; reference_score = profile_score).value == 100.0
 end
 
 mktempdir() do tmp

@@ -7,20 +7,19 @@ function _normalizer(method)
         throw(ArgumentError("Use :comparable_positions, :self_reference, :none " *
                             "or a callable for normalization."))
     end
-    # Built-ins already return validated results. Check custom output once.
-    return _normalization_result ∘ method
+    return method
 end
 
 # Both callers handle zero divisors first. Even 100 * 0.69 / 0.69 rounds above 100.
 function _percentage_result(numerator::Float64, denominator::Float64)
     percent = numerator == denominator ? 100.0 : 100 * numerator / denominator
-    return _normalization_result(percent, denominator)
+    return NormalizedScore(percent; divisor = denominator)
 end
 
 function _comparable_positions_normalization(counts::IdentityCounts;
         reference_score::Union{Nothing, _Score} = nothing)
     comparable = counts.comparable_positions
-    comparable == 0 && return _normalization_result(0.0, 0.0)
+    comparable == 0 && return NormalizedScore(0.0; divisor = 0.0)
     return _percentage_result(raw_score(counts), Float64(comparable))
 end
 
@@ -33,17 +32,4 @@ function _self_reference_normalization(score::_Score;
     denominator == 0.0 &&
         error("Cannot use self-reference normalization when the reference self score is zero.")
     return _percentage_result(numerator, denominator)
-end
-
-# Keep the CSV fields consistent for both built-in and custom normalizers.
-function _normalization_result(value, denominator = missing)
-    normalized_score = _finite_score(value::Real, "Normalized score")
-    normalization_score = denominator === missing ? missing :
-                          _finite_score(denominator::Real, "Normalization score")
-    return (; normalized_score, normalization_score)
-end
-
-function _normalization_result(result::NamedTuple)
-    return _normalization_result(get(result, :normalized_score, nothing),
-        get(result, :normalization_score, missing))
 end

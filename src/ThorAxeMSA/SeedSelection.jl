@@ -23,7 +23,7 @@ end
 function _candidate_score(row; allow_absent::Bool = false)
     disabled = _sampling_disabled(row; default = allow_absent)
     value = get(row, :epli, missing)
-    reason = get(row, :epli_reason, missing)
+    reason = get(row, :missing_epli_reason, missing)
     if ismissing(value)
         disabled || throw(ArgumentError("PID $(row.pid) requires an EPLI score."))
         if !ismissing(reason) && reason != "sampling_disabled"

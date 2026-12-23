@@ -29,10 +29,11 @@ function (::TypedTestScore)(reference, sample; label, kwargs...)
 end
 struct TypedTestNormalizer end
 function (::TypedTestNormalizer)(score; reference_score)
-    return 100 * Iduna.EPLI.raw_score(score) / Iduna.EPLI.raw_score(reference_score)
+    divisor = Iduna.EPLI.raw_score(reference_score)
+    return Iduna.EPLI.NormalizedScore(100 * Iduna.EPLI.raw_score(score) / divisor; divisor)
 end
 
-struct TestDiagnostics
+struct TestMetadata
     e_value::Float64
     note::Symbol
 end

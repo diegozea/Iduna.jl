@@ -40,7 +40,7 @@ function _optional_epli(value::Union{Nothing, Missing, EPLIScore})
     return ismissing(value) ? nothing : value
 end
 
-function _validate_epli_reason(score::Union{Nothing, EPLIScore},
+function _validate_missing_epli_reason(score::Union{Nothing, EPLIScore},
         reason::Union{Nothing, Symbol})
     reason === nothing && return nothing
     score === nothing ||

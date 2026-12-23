@@ -1,9 +1,9 @@
 # Sample Scoring
 # --------------
 
-function _optional_score_field(diagnostics, name::Symbol)
-    hasproperty(diagnostics, name) || return missing
-    return getproperty(diagnostics, name)
+function _optional_score_field(metadata, name::Symbol)
+    hasproperty(metadata, name) || return missing
+    return getproperty(metadata, name)
 end
 
 function _score_sample(spec,
@@ -21,12 +21,12 @@ function _score_sample(spec,
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
         label = spec.sample_label)::_Score
     raw = raw_score(score)
-    normalized = if normalizer === nothing
-        (; normalized_score = raw, normalization_score = missing)
+    if normalizer === nothing
+        value, divisor = raw, missing
     else
-        normalizer(score; reference_score)
+        (; value, divisor) = normalizer(score; reference_score)::NormalizedScore
     end
-    diagnostics = score.diagnostics
+    metadata = score.metadata
     matched_positions, comparable_positions = if score isa IdentityCounts
         score.matched_positions, score.comparable_positions
     else
@@ -40,9 +40,9 @@ function _score_sample(spec,
         sample = spec.sample,
         sample_label = spec.sample_label,
         raw_score = raw,
-        normalization_score = normalized.normalization_score,
-        normalized_score = normalized.normalized_score,
-        epli_component = normalized.normalized_score,
+        normalization_score = divisor,
+        normalized_score = value,
+        epli_component = value,
         # Unknown counts are distinct from a measured absence of comparable positions.
         no_comparable_positions = iszero(comparable_positions),
         n_sequences_reference = n_reference,
@@ -51,9 +51,9 @@ function _score_sample(spec,
         sample_msa_fasta,
         matched_positions,
         comparable_positions,
-        hhalign_score = _optional_score_field(diagnostics, :hhalign_score),
-        probability = _optional_score_field(diagnostics, :probability),
-        e_value = _optional_score_field(diagnostics, :e_value))
+        hhalign_score = _optional_score_field(metadata, :hhalign_score),
+        probability = _optional_score_field(metadata, :probability),
+        e_value = _optional_score_field(metadata, :e_value))
 end
 
 function _reference_self_score(reference_msa_fasta::AbstractString,
@@ -171,12 +171,12 @@ paths, an optional log directory and a label for the comparison. It must return
 `IdentityCounts(matched, comparable)` or `RawScore(value)` for every comparison,
 including the reference self score. For `RawScore`, choose `:none`,
 `:self_reference` or a custom normalizer. Both constructors accept optional
-`diagnostics`.
+`metadata`.
 
 With `normalization=f`, Iduna calls `f(score; reference_score)` with the original
 score and the reference self score, or `nothing` when it was not requested.
-Return a number or a named tuple with `normalized_score` and an optional
-`normalization_score` (the divisor recorded in `scores.csv`).
+Return `NormalizedScore(value)` or `NormalizedScore(value; divisor=d)`.
+Iduna uses `value` in the median and records `d` in `joinpath(workdir, "scores.csv")`.
 
 Scores and supplied divisors must convert to finite `Float64` values. The default
 percentage lies between 0 and 100. A raw score or a percentage of a reference

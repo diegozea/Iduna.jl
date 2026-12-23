@@ -60,7 +60,7 @@ A ThorAxe percent identity (PID) seed selected for later steps.
 - `pid::Float64`: Percent identity threshold used to build this seed.
 - `epli::Union{Nothing,EPLIScore}`: a validated score, or `nothing` when unavailable.
   The constructor converts finite numbers to `EPLIScore` and `missing` to `nothing`.
-- `epli_reason::Union{Nothing,Symbol}`: optional absence metadata, one of
+- `missing_epli_reason::Union{Nothing,Symbol}`: optional absence metadata, one of
   `:sampling_disabled`, `:ineligible`, or `:not_recorded`. It must be `nothing`
   when a score is available. An unrecorded score is not assumed to be uncomputed.
 - `stockholm_path::String`: Path to the selected seed MSA in Stockholm format.
@@ -77,7 +77,7 @@ A ThorAxe percent identity (PID) seed selected for later steps.
 struct SeedSelection
     pid::Float64
     epli::Union{Nothing, EPLIScore}
-    epli_reason::Union{Nothing, Symbol}
+    missing_epli_reason::Union{Nothing, Symbol}
     stockholm_path::String
     fasta_path::Union{Nothing, String}
     s_exon_blocks_tsv::Union{Nothing, String}
@@ -85,13 +85,13 @@ struct SeedSelection
     used_fallback_dir::Bool
     workdir::Union{Nothing, String}
     function SeedSelection(; pid::Real, epli, stockholm_path::AbstractString,
-            epli_reason::Union{Nothing, Symbol} = nothing,
+            missing_epli_reason::Union{Nothing, Symbol} = nothing,
             fasta_path::Union{Nothing, AbstractString} = nothing,
             s_exon_blocks_tsv::Union{Nothing, AbstractString} = nothing,
             summary_path::AbstractString, used_fallback_dir::Bool = false,
             workdir::Union{Nothing, AbstractString} = nothing)
         score = _optional_epli(epli)
-        reason = _validate_epli_reason(score, epli_reason)
+        reason = _validate_missing_epli_reason(score, missing_epli_reason)
         return new(_finite_score(pid, "PID"), score, reason, stockholm_path,
             fasta_path, s_exon_blocks_tsv, summary_path, used_fallback_dir, workdir)
     end

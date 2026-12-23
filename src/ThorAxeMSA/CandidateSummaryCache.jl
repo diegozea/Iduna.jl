@@ -12,7 +12,7 @@ const _CANDIDATE_SUMMARY_TYPES = Dict(
     :selection_mode => String,
     # Parse scores only after filtering. Ineligible rows can contain arbitrary text.
     :epli => String,
-    :epli_reason => String,
+    :missing_epli_reason => String,
     :sampling_strategy => String,
     :msa0_status => String,
     :msa0_issue => String,
@@ -309,7 +309,7 @@ function _row_seed(row, summary_path::AbstractString, epli::Union{Nothing, EPLIS
     return SeedSelection(;
         pid = Float64(row.pid),
         epli,
-        epli_reason = epli === nothing ? :sampling_disabled : nothing,
+        missing_epli_reason = epli === nothing ? :sampling_disabled : nothing,
         stockholm_path = String(row.stockholm_path),
         fasta_path = row.fasta_path === missing ? nothing : String(row.fasta_path),
         s_exon_blocks_tsv = s_exon_blocks_path(String(row.stockholm_path)),

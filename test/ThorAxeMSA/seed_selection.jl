@@ -3,9 +3,9 @@
     seed_kwargs = (; pid = 10, stockholm_path = "seed.sto", summary_path = "summary.csv")
     for (epli, reason) in ((score, nothing), (nothing, nothing),
         (nothing, :sampling_disabled), (nothing, :not_recorded), (nothing, :ineligible))
-        seed = Iduna.SeedSelection(; seed_kwargs..., epli, epli_reason = reason)
+        seed = Iduna.SeedSelection(; seed_kwargs..., epli, missing_epli_reason = reason)
         @test seed.epli === epli
-        @test seed.epli_reason === reason
+        @test seed.missing_epli_reason === reason
         if epli === nothing
             @test_throws ArgumentError Iduna.epli_value(seed)
         else
@@ -14,28 +14,29 @@
         @test !hasproperty(seed, :score)
         relative = Iduna.Utils._relative_seed_paths(seed, pwd())
         @test relative.epli === epli
-        @test relative.epli_reason === reason
+        @test relative.missing_epli_reason === reason
         summary = Iduna.Utils._seed_summary(seed)
         data = Iduna.Utils.JSON.parse(Iduna.Utils.JSON.json(summary))
+        @test data["missing_epli_reason"] == (reason === nothing ? nothing : String(reason))
         loaded = Iduna._load_result_seed_record(data, pwd())
         @test loaded.epli === epli
-        @test loaded.epli_reason === reason
+        @test loaded.missing_epli_reason === reason
     end
     @test Iduna.SeedSelection(; seed_kwargs..., epli = missing).epli === nothing
     @test Iduna.epli_value(Iduna.SeedSelection(; seed_kwargs..., epli = 150)) === 150.0
     @test_throws ArgumentError Iduna.SeedSelection(; seed_kwargs...,
-        epli = nothing, epli_reason = :unknown)
+        epli = nothing, missing_epli_reason = :unknown)
     @test_throws ArgumentError Iduna.SeedSelection(; seed_kwargs...,
-        epli = score, epli_reason = :sampling_disabled)
+        epli = score, missing_epli_reason = :sampling_disabled)
     legacy = Dict("pid" => 10, "stockholm_path" => "seed.sto", "summary_path" => "s.csv")
     unavailable = Iduna._load_result_seed_record(legacy, pwd())
     @test unavailable.epli === nothing
-    @test unavailable.epli_reason === :not_recorded
+    @test unavailable.missing_epli_reason === :not_recorded
     @test Iduna._load_result_seed_record(merge(legacy, Dict("epli" => 150)), pwd()).epli.value ==
           150
     for data in (Dict("epli" => NaN), Dict("epli" => Inf),
-        Dict("epli" => 2, "epli_reason" => "sampling_disabled"),
-        Dict("epli" => nothing, "epli_reason" => "unknown"))
+        Dict("epli" => 2, "missing_epli_reason" => "sampling_disabled"),
+        Dict("epli" => nothing, "missing_epli_reason" => "unknown"))
         @test_throws ArgumentError Iduna._load_result_seed_record(merge(legacy, data), pwd())
     end
 end
@@ -48,7 +49,7 @@ write_seed_csv(path, lines...) = write(path, join(lines, "\n") * "\n")
     mktempdir() do tmp
         path = joinpath(tmp, "candidates.csv")
         header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path," *
-                 "selection_mode,pid_sample_count,epli_reason"
+                 "selection_mode,pid_sample_count,missing_epli_reason"
         valid = "10,1,true,true,75,s10.sto,s10.fa,sampled_selection,2,"
         # A single malformed cell must not be inferred as a valid number.
         for token in ("false", "true", "1e-500", "2.5", "9223372036854775808")
@@ -75,7 +76,7 @@ write_seed_csv(path, lines...) = write(path, join(lines, "\n") * "\n")
             write_seed_csv(path, header, "10,1,true,true,,s10.sto,s10.fa,all_candidates,0,$reason")
             absent = only(T._selected_candidate_seeds(path))
             @test absent.epli === nothing
-            @test absent.epli_reason === :sampling_disabled
+            @test absent.missing_epli_reason === :sampling_disabled
             @test_throws ArgumentError T.select_best_seed(path)
         end
         write_seed_csv(path, header, replace(valid, "true,true" => "false,true"))
