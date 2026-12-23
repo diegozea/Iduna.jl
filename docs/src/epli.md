@@ -275,12 +275,15 @@ once. The reference score must be nonzero. The percentage can be negative
 or exceed 100. For built-in options, `result.normalization_function` and
 `summary.csv` record the name without the colon, such as `self_reference`.
 
-Near the limits of `Float64`, Iduna uses extra precision when needed.
-For example, a score of `1e308` relative to `100` gives `1e308` percent,
-even though multiplying by 100 first would overflow. Two identical, very
-small scores keep their value when Iduna takes the median. Results too
-small to represent can round to signed zero. A final score too large for
-`Float64` raises an error.
+Near the limits of `Float64`, Iduna can use extra precision for built-in
+percentages and for the median of an even number of scores. For example,
+a score of `1e308` relative to `100` gives `1e308` percent, even though
+multiplying by 100 first would overflow. Two identical, very small scores
+keep their value when Iduna takes the median.
+
+Iduna stores the result as a `Float64`. A tiny result can round to zero,
+and overflow raises an error. If you write your own scoring or normalization
+function, its result must already be finite when you pass it to the constructor.
 
 ## Write a Custom Scoring Function
 
