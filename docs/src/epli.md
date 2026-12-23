@@ -1,7 +1,7 @@
 # EPLI Score
 
-EPLI means Estimated Profile-Level Identities. It measures how stable an aligner
-is when the input sequence set is subsampled.
+EPLI (Estimated Profile-Level Identities) measures how stable a multiple sequence
+alignment (MSA) is when some input sequences are left out.
 
 ## Quick Example
 
@@ -27,41 +27,31 @@ result = Iduna.EPLI.epli_score(
     Iduna.EPLI.prographmsa_aligner,
 )
 
-(result.n_samples, isfinite(epli_value(result)), isfile(result.summary_path))
+value = epli_value(result)
+(result.n_samples, isfinite(value), isfile(result.summary_path))
 
 # output
 
 (45, true, true)
 ```
 
-The call aligns the full input and each sample, then compares each sample alignment
-with the full alignment. EPLI is the median of the resulting sample scores.
-
 ### Read the score
 
-A successful call to `epli_score` stores the median in `result.epli` as an
-`EPLIScore`. Use `epli_value` when you need a `Float64` for a calculation.
-
-```julia
-value = epli_value(result)
-```
-
-You can also use `epli_value(seed)` to read the score of a **seed MSA**, a
-starting alignment that `iduna` keeps from ThorAxe. Set `pid_sample_count=0` in
-`iduna` to skip scoring. The seed MSA then has no score, so `seed.epli` is
-`nothing` and `epli_value(seed)` raises `ArgumentError`. When displaying results,
-you can [check for an absent score](@ref epli-seeds) first.
+Iduna compares each sample alignment with the full alignment. With the default
+settings, a higher percentage means closer agreement. Iduna stores the median
+of the sample scores in `result.epli` as an `EPLIScore`. Use
+`epli_value(result)` to get a number (`Float64`) for calculations.
+For a [ThorAxe seed alignment](@ref epli-seeds), the score can be absent.
 
 ### Find the output files
 
-Running `epli_score` as in the [Quick Example](@ref) writes two tables and the
-full alignment under `workdir`. These fields give the location of each file.
+The [Quick Example](@ref) writes these files under `workdir`.
 
 | Result field | File | Contents |
 | --- | --- | --- |
 | `result.summary_path` | `summary.csv` | The run settings and final EPLI |
-| `result.scores_path` | `scores.csv` | One row per sample, including the value used for the median |
-| `result.reference_msa_fasta` | `msa/reference_msa.fasta` | The alignment of the full input |
+| `result.scores_path` | `scores.csv` | One row per sample with its score |
+| `result.reference_msa_fasta` | `msa/reference_msa.fasta` | The full alignment |
 
 ## Input Types
 
@@ -217,60 +207,46 @@ intentionally not exported.
 
 ## Alternative Scores
 
-By default, `hhsuite_identity_score` counts matches and **comparable positions**.
-A comparable position is a residue in the first reference sequence shown in the
-HHalign comparison. Iduna skips gaps and counts each distinct position once.
-A `|` at any occurrence of that position marks a match.
+In `epli_score`, `score_fn` measures each sample and `normalization` sets the
+scale of the values used to calculate the median.
 
-The default `normalization=:comparable_positions` in `epli_score` gives the
-percentage of comparable positions that matched. For example, three matches
-out of four give a sample score of 75.
+By default, `hhsuite_identity_score` counts matches and **comparable positions**.
+These are distinct positions in the first reference sequence shown by HHalign.
+Iduna skips gaps and counts a position as a match if any occurrence has a `|`.
 
 ### Why a sample can have a score of zero
 
-Sometimes the reference row contains only gaps in the part being compared. There
-are no positions to count, so the usual division would be `0 / 0`. Iduna uses zero
-for this sample and includes it in the median. You can tell this case apart from
-a sample where every position differed by looking at `result.scores_path`.
+The default percentage is zero when no positions match or when there are no
+positions to compare. Both zeros count towards the median. Check `scores.csv`
+to tell them apart.
 
-| Return value of `score_fn` | Meaning | `no_comparable_positions` in `scores.csv` |
+| `score_fn` result | Meaning | `no_comparable_positions` |
 | --- | --- | --- |
-| `IdentityCounts(0, 0)` | No positions could be compared | `true` |
-| `IdentityCounts(0, 4)` | Four positions were compared and none matched | `false` |
-| `RawScore(12)` | The number of positions is unknown | Empty (read as `missing`) |
+| `IdentityCounts(0, 4)` | Four positions compared, no matches | `false` |
+| `IdentityCounts(0, 0)` | No positions to compare | `true` |
+| `RawScore(12)` | No counts supplied | Empty (`missing`) |
 
-`hhsuite_profile_score` returns a `RawScore`, so the count fields are empty.
-The same applies when a custom function wraps a saved probability in `RawScore`.
-
-The summary records how many samples had no positions to compare in
-`no_comparable_samples` and how many came without counts in
-`samples_without_identity_counts`. Missing or malformed alignment rows raise an
-error. If an optional diagnostic cannot be parsed, its cell is empty.
+`summary.csv` reports how many samples had no positions to compare
+(`no_comparable_samples`) and how many lacked counts
+(`samples_without_identity_counts`). Missing or malformed alignment rows
+raise an error.
 
 ### Choose how each value enters the median
 
-Use the `normalization` keyword of `epli_score` to choose a built-in option or
-supply your own function. If you already have the value you want, choose
-`:none`. Iduna uses the validated raw value directly and leaves the divisor
-empty in `scores.csv`. For example, a probability of `0.8` enters the median as
-`0.8`. For `IdentityCounts(3, 4)`, the raw value is the number of matches, `3.0`.
+In Julia, the leading colon in `:none` makes it a symbol. Pass the option
+as written, for example `normalization=:none`, without quotation marks.
 
-| `normalization` | What enters the median | Example |
+| `normalization` | Value used for each sample | Example |
 | --- | --- | --- |
-| `:none` | The raw value | 12 stays 12 |
-| `:comparable_positions` (default) | Percentage of positions that matched | 3 matches out of 4 give 75 |
-| `:self_reference` | Percentage of the reference's own score | 15 relative to 10 gives 150 |
+| `:comparable_positions` (default) | Percentage of comparable positions that match | 3 of 4 gives 75 |
+| `:none` | Raw score, before any scaling | 12 stays 12 |
+| `:self_reference` | Percentage of the reference score | 15 relative to 10 gives 150 |
 
-For a built-in option, `result.normalization_function` and the corresponding
-column in `summary.csv` record the option name without the colon, such as `none`.
+The default requires `IdentityCounts`. Using it with a `RawScore` raises a
+`MethodError`. The other options accept either type. With `:none`, the divisor
+in `scores.csv` is empty. For other scales, see [Write a normalization function](@ref).
 
-The default requires `IdentityCounts`. Dividing one position count by another
-cancels the units. Dividing a score in bits by a position count gives bits per
-position. For other calculations, see
-[Write a normalization function](@ref).
-
-For example, to express each HHalign profile score relative to the reference
-alignment's own score, use `:self_reference`.
+For example, `hhsuite_profile_score` returns a `RawScore` without counts.
 
 ```julia
 using Iduna
@@ -285,58 +261,30 @@ result = epli_score(
 )
 ```
 
-Iduna compares the full reference alignment with itself once. It divides each
-sample's raw score by that nonzero reference score and multiplies by 100. A
-sample can exceed the reference score or have the opposite sign. With a reference
-score of 10, samples of 15 and −2 give 150% and −20%. Iduna keeps these values.
-Only the percentage of matched positions is guaranteed to fall between 0 and 100.
+With `:self_reference`, Iduna compares the reference alignment with itself
+once. The reference score must be nonzero. The percentage can be negative
+or exceed 100. For built-in options, `result.normalization_function` and
+`summary.csv` record the name without the colon, such as `self_reference`.
 
 ## Write a Custom Scoring Function
 
-Your `score_fn` must return either `IdentityCounts(matched, comparable)` or
-`RawScore(value)`. Use `raw_score` to read the number of matches or the supplied
-value as a `Float64` before normalization.
+Iduna calls `score_fn(reference_path, sample_path; logs_dir, label)` with two
+aligned FASTA paths. The keyword `label` identifies the comparison, such as
+`"sequence_subset_001"` or `"reference_self"`. The keyword `logs_dir` gives a
+directory for optional logs or `nothing` to skip them.
 
-```jldoctest
-using Iduna.EPLI
+Return one of these two types. Julia checks the values when you create them.
 
-(raw_score(IdentityCounts(3, 4)), raw_score(RawScore(12)))
-
-# output
-
-(3.0, 12.0)
-```
-
-With the default `normalization=:comparable_positions`, `IdentityCounts(3, 4)`
-gives 75. Applying that normalization to `RawScore(12)` raises a `MethodError`.
-Choose `:none` to keep 12. Both types also work with `:self_reference` or a
-custom normalization function that accepts the score type.
-
-`IdentityCounts` checks that both counts are whole numbers that fit in an `Int`
-and satisfy `0 ≤ matched ≤ comparable`. `RawScore` checks that the value converts
-to a finite `Float64`. Both constructors reject invalid values immediately.
-For example, `IdentityCounts(5, 4)` and `RawScore(Inf)` raise `ArgumentError`.
-
-Normalized scores and divisors must also convert to finite `Float64` values.
-Invalid results stop the run before Iduna writes the score tables.
+- `IdentityCounts(matched, comparable)` takes whole numbers that fit in an `Int`
+  and satisfy `0 ≤ matched ≤ comparable`. Its raw score is the number of matches.
+- `RawScore(value)` uses the supplied number as the raw score. It must convert
+  to a finite `Float64`, so `Inf` and `NaN` raise `ArgumentError`.
 
 ### Example using saved probabilities
 
-Suppose you have a probability for each sample from an earlier run and want the
-median on the original 0 to 1 scale. A value of `80` could mean someone saved a
-percentage by mistake. Check the range when reading each value so that the run
-stops if the units are wrong.
-
-Iduna passes two aligned FASTA paths to your function, first the reference and
-then the sample. It also passes two keywords, even if your function ignores them.
-
-- `label` identifies the comparison, for example `"sequence_subset_001"` or
-  `"reference_self"`. Use it to look up a saved value or name a log file.
-- `logs_dir` tells you where to write optional logs. For `epli_score`, this is
-  `joinpath(workdir, "logs", "hhalign")`. Skip file output when it is `nothing`.
-
-Pass the saved values to a function that creates the callback. Each callback
-keeps its own lookup table. This example needs only one value and no files.
+`probability_lookup` creates a function that finds each probability by label
+and checks that it lies between 0 and 1. Use `raw_score` to read the value
+before normalization.
 
 ```jldoctest
 using Iduna.EPLI
@@ -362,43 +310,19 @@ end
 ```
 
 Pass `score_fn=probability_lookup(saved_values)` and `normalization=:none` to
-`epli_score`. Use values for the same input and samples, with an entry for each
-label. If Iduna processes samples in parallel, keep the lookup table read-only.
+`epli_score` to keep the 0 to 1 scale. Supply one value per label for the same
+input and samples. Keep shared data read-only when processing samples in parallel.
 
 ### Include extra information
 
-The built-in HHsuite functions include tool output automatically. Use the
-`diagnostics` keyword on either `RawScore` or `IdentityCounts` to add your own data.
+Both score types accept `diagnostics` for optional data, such as tool output.
+Here, `(; run_id = "trial")` creates a named tuple, a collection of values
+you can read by name.
 
 ```jldoctest
 using Iduna.EPLI
 
-let score = RawScore(-2.0; diagnostics = (; e_value = 1e-6, run_id = "trial"))
-    (raw_score(score), score.diagnostics.run_id)
-end
-
-# output
-
-(-2.0, "trial")
-```
-
-Iduna copies `hhalign_score`, `probability` and `e_value` by name into
-`joinpath(workdir, "scores.csv")`. You can choose other names, such as
-`run_id`, for information that only your normalizer needs. Those fields stay on
-the object. Diagnostics can be missing or non-finite. They do not change the
-raw value or supply identity counts.
-
-You can also put your own Julia object in `diagnostics`. A custom normalizer
-receives the original score and can read the extra fields directly.
-
-```jldoctest
-using Iduna.EPLI
-
-struct RunInfo
-    run_id::String
-end
-
-let score = IdentityCounts(3, 4; diagnostics = RunInfo("trial"))
+let score = IdentityCounts(3, 4; diagnostics = (; run_id = "trial"))
     (raw_score(score), score.diagnostics.run_id)
 end
 
@@ -407,12 +331,16 @@ end
 (3.0, "trial")
 ```
 
-Keep shared diagnostic data read-only when processing samples in parallel.
+Iduna copies `hhalign_score`, `probability` and `e_value` into `scores.csv`.
+An unreadable optional value leaves a blank cell. Diagnostics can include
+missing or non-finite values. Other fields, such as `run_id`, stay on the
+score for your normalization function. You can also pass your own Julia object
+as `diagnostics`.
 
 ### Write a normalization function
 
-Suppose your `score_fn` returns a percentage as a `RawScore` and your report
-needs a fraction. The normalizer can return the fraction directly.
+Pass `normalization=as_fraction` to `epli_score` to convert a percentage to a
+fraction. The function receives the original score returned by `score_fn`.
 
 ```jldoctest
 using Iduna.EPLI
@@ -428,24 +356,22 @@ as_fraction(RawScore(75))
 0.75
 ```
 
-Pass `normalization=as_fraction` to `epli_score`. The number you return
-enters the median. To record a divisor as well, return a named tuple using the
-CSV field names, for example `(; normalized_score = 0.75, normalization_score = 100)`.
-If you omit `normalization_score`, its cell is empty.
+Return a number or a named tuple such as
+`(; normalized_score = 0.75, normalization_score = 100)`. The first field
+enters the median. The second records the divisor in `scores.csv` and can be
+omitted to leave the cell empty. Scores and divisors must convert to finite
+`Float64` values. Invalid scores stop the run before Iduna writes the tables.
 
-Your function receives the original return value of `score_fn`. The keyword
-`reference_score` is normally `nothing`. Set `compute_reference_self_score=true`
-to have Iduna call `score_fn` once with the reference path twice and pass that
-result to your function. Iduna does this automatically for
-`normalization=:self_reference`.
+The keyword `reference_score` defaults to `nothing` for custom functions.
+Set `compute_reference_self_score=true` to receive the result of calling
+`score_fn` with the reference path twice.
 
 ## [EPLI for ThorAxe Seed Selection](@id epli-seeds)
 
-The full `iduna` pipeline can choose among starting alignments that ThorAxe
-generated at different percent identity thresholds. With `pid_sample_count=0`,
-it keeps every eligible seed MSA and skips EPLI. If `pipeline_result` came from
-`iduna` or `load_result` and contains at least one seed MSA, you can display the
-score of the first one as follows.
+A **seed MSA** is a starting alignment from ThorAxe. With `pid_sample_count=0`,
+`iduna` keeps every eligible seed and skips EPLI. Calling `epli_value(seed)`
+when the score is absent raises `ArgumentError`. For a result from `iduna` or
+`load_result` with at least one seed, check for `nothing` first.
 
 ```julia
 seed = first(pipeline_result.thoraxe_msa.seeds)
@@ -456,14 +382,12 @@ else
 end
 ```
 
-`seed.epli_reason` can tell you why a value is absent. Sampling was disabled
-(`:sampling_disabled`), the candidate was ineligible (`:ineligible`), or the
-saved result had no score on record (`:not_recorded`). The reason itself can
-also be `nothing`. An empty EPLI cell in CSV or `null` in JSON means the score is
-unavailable. A measured zero is stored as a number.
+An absent score appears as an empty CSV cell or JSON `null`. A measured zero
+is a number. The optional `seed.epli_reason` can be `:sampling_disabled`,
+`:ineligible`, `:not_recorded` or `nothing`.
 
-In `candidate_summary.csv`, write `pid_sample_count` as a nonnegative integer.
-If `selection_mode` is also present, `all_candidates` requires zero and
+In `candidate_summary.csv`, `pid_sample_count` must be a nonnegative integer.
+If `selection_mode` is present, `all_candidates` requires zero and
 `sampled_selection` requires a positive count.
 
 ## Function Reference
