@@ -6,7 +6,7 @@
     @test length(original) == 11
     @test !isfile(joinpath(archive, "thoraxe_msa", "candidate_summary.csv"))
 
-    for layout in (:original, :moved, :coexisting_precise)
+    for layout in (:original, :moved, :dot_relative, :coexisting_precise)
         @testset "$layout" begin
             mktempdir() do tmp
                 workdir = joinpath(tmp, "original")
@@ -16,6 +16,12 @@
                     mv(workdir, moved)
                     @test !ispath(workdir)
                     workdir = moved
+                elseif layout === :dot_relative
+                    path = joinpath(workdir, "result.json")
+                    data = JSON.parse(read(path, String))
+                    record = only(data["thoraxe_msa"]["seeds"])
+                    record["stockholm_path"] = joinpath(".", record["stockholm_path"])
+                    Iduna.Utils.write_json(path, data)
                 elseif layout === :coexisting_precise
                     for dir in ("candidates", "runs")
                         root = joinpath(workdir, "thoraxe_msa", dir)
@@ -31,7 +37,8 @@
                 seed = only(loaded.thoraxe_msa.seeds)
                 @test loaded.workdir == workdir
                 @test seed.pid == 30.001
-                @test seed.stockholm_path == joinpath(candidate, "candidate_msa_full.sto")
+                @test normpath(seed.stockholm_path) ==
+                      joinpath(candidate, "candidate_msa_full.sto")
                 @test loaded.thoraxe_msa.sequence_fastas == [sequence]
                 @test loaded.thoraxe_msa.species_files == [species]
                 @test loaded.thoraxe_msa.thoraxe_dirs == [thoraxe]

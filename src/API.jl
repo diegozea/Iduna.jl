@@ -827,7 +827,7 @@ end
 
 function _load_result_seed_artifacts(seed::Utils.SeedSelection, workdir::AbstractString)
     artifacts = ThorAxeMSA._seed_artifacts(seed, workdir)
-    candidate_dir = dirname(artifacts.seed_path)
+    candidate_dir = dirname(normpath(artifacts.seed_path))
     dirname(candidate_dir) == joinpath(workdir, "thoraxe_msa", "candidates") ||
         return artifacts
     # Archived custom PIDs may use a rounded name; follow the recorded seed directory.
