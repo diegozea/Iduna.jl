@@ -233,16 +233,14 @@ are no positions to count, so the usual division would be `0 / 0`. Iduna uses ze
 for this sample and includes it in the median. You can tell this case apart from
 a sample where every position differed by looking at `result.scores_path`.
 
-| Counts | Meaning | `no_comparable_positions` in `scores.csv` |
+| Return value of `score_fn` | Meaning | `no_comparable_positions` in `scores.csv` |
 | --- | --- | --- |
 | `IdentityCounts(0, 0)` | No positions could be compared | `true` |
 | `IdentityCounts(0, 4)` | Four positions were compared and none matched | `false` |
-| No counts supplied | The number of positions is unknown | Empty (read as `missing`) |
+| `RawScore(12)` | The number of positions is unknown | Empty (read as `missing`) |
 
-For example, `hhsuite_profile_score` reports a profile score without identity
-counts. A function that returns just a number, such as a saved probability,
-also leaves the count fields empty. In both cases, choose a normalization that
-does not require counts.
+`hhsuite_profile_score` returns a `RawScore`, so the count fields are empty.
+The same applies when a custom function wraps a saved probability in `RawScore`.
 
 The summary records how many samples had no positions to compare in
 `no_comparable_samples` and how many came without counts in
@@ -266,8 +264,9 @@ empty in `scores.csv`. For example, a probability of `0.8` enters the median as
 For a built-in option, `result.normalization_function` and the corresponding
 column in `summary.csv` record the option name without the colon, such as `none`.
 
-Dividing one position count by another cancels the units. Dividing a score in
-bits by a position count gives bits per position. For other calculations, see
+The default requires `IdentityCounts`. Dividing one position count by another
+cancels the units. Dividing a score in bits by a position count gives bits per
+position. For other calculations, see
 [Write a normalization function](@ref).
 
 For example, to express each HHalign profile score relative to the reference
@@ -294,34 +293,31 @@ Only the percentage of matched positions is guaranteed to fall between 0 and 100
 
 ## Write a Custom Scoring Function
 
-Your `score_fn` can return a real number, an `IdentityCounts` or a `RawScore`.
-Use `raw_score` to read the value before normalization from any of the three.
+Your `score_fn` must return either `IdentityCounts(matched, comparable)` or
+`RawScore(value)`. Use `raw_score` to read the number of matches or the supplied
+value as a `Float64` before normalization.
 
 ```jldoctest
 using Iduna.EPLI
 
-let counts = IdentityCounts(3, 4)
-    score = RawScore(12; counts)
-    (raw_score(0.8), raw_score(counts), raw_score(score))
-end
+(raw_score(IdentityCounts(3, 4)), raw_score(RawScore(12)))
 
 # output
 
-(0.8, 3.0, 12.0)
+(3.0, 12.0)
 ```
 
-For the `RawScore` above, `normalization=:none` uses the raw value, `12.0`.
-The default `:comparable_positions` uses the attached counts, so the value
-that enters the median is `75.0` (three matches out of four).
+With the default `normalization=:comparable_positions`, `IdentityCounts(3, 4)`
+gives 75. Applying that normalization to `RawScore(12)` raises a `MethodError`.
+Choose `:none` to keep 12. Both types also work with `:self_reference` or a
+custom normalization function that accepts the score type.
 
 `IdentityCounts` checks that both counts are whole numbers that fit in an `Int`
 and satisfy `0 ≤ matched ≤ comparable`. `RawScore` checks that the value converts
 to a finite `Float64`. Both constructors reject invalid values immediately.
 For example, `IdentityCounts(5, 4)` and `RawScore(Inf)` raise `ArgumentError`.
 
-Iduna applies the same finite-value check to plain numbers returned by `score_fn`,
-including the reference self score, before calling the normalizer. Normalized
-values and any supplied divisors must also convert to finite `Float64` values.
+Normalized scores and divisors must also convert to finite `Float64` values.
 Invalid results stop the run before Iduna writes the score tables.
 
 ### Example using saved probabilities
@@ -343,18 +339,21 @@ Pass the saved values to a function that creates the callback. Each callback
 keeps its own lookup table. This example needs only one value and no files.
 
 ```jldoctest
+using Iduna.EPLI
+
 function probability_lookup(saved)
     function saved_probability(reference_path, sample_path; logs_dir, label)
         p = saved[label]
         0 <= p <= 1 || throw(ArgumentError("Probability outside [0, 1] for $label"))
-        return p
+        return RawScore(p)
     end
     return saved_probability
 end
 
 let score_fn = probability_lookup(Dict("sequence_subset_001" => 0.8))
-    score_fn("full.fasta", "sample.fasta";
+    score = score_fn("full.fasta", "sample.fasta";
         logs_dir = nothing, label = "sequence_subset_001")
+    raw_score(score)
 end
 
 # output
@@ -368,9 +367,8 @@ label. If Iduna processes samples in parallel, keep the lookup table read-only.
 
 ### Include extra information
 
-The built-in HHsuite functions include tool output automatically. To keep extra
-information alongside a number, return a `RawScore`. For counts, use the same
-`diagnostics` keyword on `IdentityCounts`.
+The built-in HHsuite functions include tool output automatically. Use the
+`diagnostics` keyword on either `RawScore` or `IdentityCounts` to add your own data.
 
 ```jldoctest
 using Iduna.EPLI
@@ -400,35 +398,34 @@ struct RunInfo
     run_id::String
 end
 
-let info = RunInfo("trial")
-    score = RawScore(12; counts = IdentityCounts(3, 4), diagnostics = info)
-    (raw_score(score), score.counts.matched_positions, score.diagnostics.run_id)
+let score = IdentityCounts(3, 4; diagnostics = RunInfo("trial"))
+    (raw_score(score), score.diagnostics.run_id)
 end
 
 # output
 
-(12.0, 3, "trial")
+(3.0, "trial")
 ```
 
 Keep shared diagnostic data read-only when processing samples in parallel.
 
 ### Write a normalization function
 
-Suppose your `score_fn` returns percentages and your report needs fractions.
-Use `raw_score` to read the percentage from a number or a `RawScore`.
+Suppose your `score_fn` returns a percentage as a `RawScore` and your report
+needs a fraction. The normalizer can return the fraction directly.
 
 ```jldoctest
 using Iduna.EPLI
 
-function as_fraction(score; reference_score = nothing)
+function as_fraction(score::RawScore; reference_score = nothing)
     return raw_score(score) / 100
 end
 
-(as_fraction(75), as_fraction(RawScore(75)))
+as_fraction(RawScore(75))
 
 # output
 
-(0.75, 0.75)
+0.75
 ```
 
 Pass `normalization=as_fraction` to `epli_score`. The number you return
