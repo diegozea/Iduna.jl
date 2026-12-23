@@ -26,6 +26,13 @@
     @test isdefined(Iduna, :EPLI)
     @test isdefined(Iduna.EPLI, :epli_score)
     @test isdefined(Iduna.EPLI, :hhsuite_identity_score)
+    for name in (:IdentityCounts, :RawScore, :raw_score)
+        @test Base.isexported(Iduna.EPLI, name)
+    end
+    for name in (:ScoreResult, :identity_counts, :score_diagnostics)
+        @test Base.ispublic(Iduna.EPLI, name)
+        @test !Base.isexported(Iduna.EPLI, name)
+    end
     @test isdefined(Iduna.EPLI, :mafft_aligner)
     @test isdefined(Iduna.EPLI, :clustalo_aligner)
     @test isdefined(Iduna.EPLI, :famsa_aligner)

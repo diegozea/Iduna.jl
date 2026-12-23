@@ -234,7 +234,7 @@ mktempdir() do tmp
         @test label == "species_subset_001"
         mkpath(logs_dir)
         write(joinpath(logs_dir, "$(label)_hhalign.out"), "fake\n")
-        Iduna.EPLI.IdentityScore(Iduna.EPLI.IdentityCounts(88, 100))
+        Iduna.EPLI.IdentityCounts(88, 100)
     end
     sampled_metadata = Iduna.ThorAxeMSA._candidate_run_metadata(
         scoring_input, scoring_target, [sampled_pid];
@@ -345,7 +345,7 @@ mktempdir() do tmp
         mkpath(logs_dir)
         write(joinpath(logs_dir, "$(label)_hhalign.out"), "fake\n")
         value = parse(Float64, last(split(String(label), '_')))
-        Iduna.EPLI.IdentityScore(Iduna.EPLI.IdentityCounts(value, 100))
+        Iduna.EPLI.IdentityCounts(value, 100)
     end
     parallel_metadata = Iduna.ThorAxeMSA._candidate_run_metadata(
         scoring_input, scoring_target, [parallel_pid];
@@ -437,7 +437,7 @@ mktempdir() do tmp
         scoring_target, scoring_input, tmp, common_pids, common_metadata;
         overwrite = false, thoraxe_fn = common_thoraxe,
         score_fn = (
-            args...; kwargs...) -> Iduna.EPLI.IdentityScore(Iduna.EPLI.IdentityCounts(0, 0)),
+            args...; kwargs...) -> Iduna.EPLI.IdentityCounts(0, 0),
         normalization_fn = Iduna.EPLI.no_normalization)
     @test all(row -> row.no_comparable_samples == 1, zero_rows)
     @test all(row -> row.samples_without_identity_counts == 0, zero_rows)

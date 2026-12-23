@@ -12,9 +12,7 @@
     end
 
     score = Iduna.EPLI.RawScore(12.5)
-    normalized = Iduna.EPLI.no_normalization(score)
-    @test normalized.normalized_score == 12.5
-    @test ismissing(normalized.normalization_score)
+    @test Iduna.EPLI.no_normalization(score) === 12.5
 end
 
 @testset "Self-reference normalization errors" begin
@@ -38,6 +36,8 @@ mktempdir() do tmp
     identity_score = Iduna.EPLI.hhsuite_identity_score(reference, sample;
         logs_dir,
         label = "identity")
+    @test identity_score isa Iduna.EPLI.IdentityCounts
+    @test identity_score.diagnostics.score_name == "hhsuite_identity_score"
     @test Iduna.EPLI.comparable_positions_normalization(
         identity_score).normalized_score == 100.0
     @test isfile(joinpath(logs_dir, "identity_hhalign.out"))

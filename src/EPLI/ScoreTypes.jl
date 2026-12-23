@@ -1,17 +1,39 @@
 """
-    IdentityCounts(matched_positions, comparable_positions)
+    ScoreResult
 
-Immutable integer counts satisfying `0 ≤ matched_positions ≤ comparable_positions`.
-Integer-valued real inputs are accepted. Impossible, non-finite, fractional, or
-out-of-range counts raise `ArgumentError`. `(0, 0)` is valid and normalizes to zero.
+Optional abstract type for a scoring function that returns its own Julia object.
+Implement `raw_score` for your type. If you also have counts or tool output, implement
+`Iduna.EPLI.identity_counts` or `Iduna.EPLI.score_diagnostics` as needed.
+
+The same object can be read by several tasks. These methods must return consistent
+values without modifying it.
 """
-struct IdentityCounts
+abstract type ScoreResult end
+
+const _Score = Union{Real, ScoreResult}
+
+"""
+    IdentityCounts(matched_positions, comparable_positions; diagnostics=(;))
+
+Record how many positions matched and how many could be compared. Return these
+counts directly from a scoring function. `raw_score` gives the number of matches
+as a `Float64`. The default normalization gives the percentage of matches, or zero
+when both counts are zero.
+
+Both counts must fit in an `Int` and satisfy `0 ≤ matched ≤ comparable`.
+Whole numbers such as `3.0` are accepted. Invalid counts raise `ArgumentError`.
+Use `diagnostics` for optional tool output.
+"""
+struct IdentityCounts{D} <: ScoreResult
     matched_positions::Int
     comparable_positions::Int
-    function IdentityCounts(matched::Real, comparable::Real)
+    diagnostics::D
+    function IdentityCounts(matched::Real, comparable::Real; diagnostics = (;))
         0 <= matched <= comparable ||
             throw(ArgumentError("Identity counts require 0 ≤ matched ≤ comparable."))
-        return new(_identity_count(matched), _identity_count(comparable))
+        return new{typeof(diagnostics)}(
+            _identity_count(matched), _identity_count(comparable),
+            diagnostics)
     end
 end
 
@@ -22,38 +44,12 @@ function _identity_count(value::Real)
 end
 
 """
-    ScoreResult
-
-Abstract type for results returned by a score callback. Subtypes must implement
-`raw_score`, returning a real value representable as a finite Float64. They may
-also implement `identity_counts` and `score_diagnostics`.
-
-Accessors must return consistent values during scoring and be safe for concurrent
-reads. Iduna checks raw values and counts when callbacks return, before normalization.
-"""
-abstract type ScoreResult end
-
-"""
-    IdentityScore(counts::IdentityCounts; diagnostics=(;))
-
-A profile comparison measured by identity counts. `raw_score(score)` is derived
-from the matched count, so the raw score and counts cannot disagree. Optional
-tool diagnostics are retained separately and are not score invariants.
-"""
-struct IdentityScore{D} <: ScoreResult
-    counts::IdentityCounts
-    diagnostics::D
-end
-function IdentityScore(counts::IdentityCounts; diagnostics = (;))
-    IdentityScore(counts, diagnostics)
-end
-
-"""
     RawScore(value; counts=nothing, diagnostics=(;))
 
-A finite Float64 raw score, including negative profile or custom scores.
-Optional `counts` must be validated `IdentityCounts`. Diagnostics may contain
-missing or non-finite values when they are not used as the scientific score.
+Attach optional `IdentityCounts` or tool output to a numerical score. The supplied
+value is independent of the counts. It must convert to a finite `Float64` or the
+constructor raises `ArgumentError`. A scoring function that only needs the number
+can return it directly.
 """
 struct RawScore{D} <: ScoreResult
     raw_score::Float64
@@ -68,64 +64,41 @@ end
 """
     raw_score(score)
 
-Return the raw numerical value of a score. Every `ScoreResult` subtype must
-implement this method. The value must be real and representable as a finite Float64.
-For `IdentityScore`, it is the matched count; for `RawScore`, it is the stored value.
+Read the number before normalization. For `IdentityCounts(3, 4)` this returns `3.0`.
+For a number or a `RawScore`, it returns the supplied value as a finite `Float64`.
+
+Custom `Iduna.EPLI.ScoreResult` types must return a real number that converts to a
+finite `Float64`.
 """
-raw_score(score::IdentityScore) = Float64(score.counts.matched_positions)
+raw_score(score::Real) = _finite_score(score, "Raw score")
+raw_score(score::IdentityCounts) = Float64(score.matched_positions)
 raw_score(score::RawScore) = score.raw_score
 
 """
-    identity_counts(score::ScoreResult)
+    Iduna.EPLI.identity_counts(score)
 
-Return validated `IdentityCounts`, or `nothing` when the score has no identity
-counts. The default is `nothing`. Implement this method to support
-`comparable_positions_normalization` and identity-count columns in sample output.
+Return the `IdentityCounts` supplied by the scoring function, or `nothing` by default.
+Implement this method for a custom score to include its counts in `scores.csv` and
+use the default percentage calculation.
 """
-identity_counts(::ScoreResult) = nothing
-identity_counts(score::Union{IdentityScore, RawScore}) = score.counts
+identity_counts(::_Score) = nothing
+identity_counts(score::IdentityCounts) = score
+identity_counts(score::RawScore) = score.counts
 
 """
-    score_diagnostics(score::ScoreResult)
+    Iduna.EPLI.score_diagnostics(score)
 
-Return optional information from the scoring tool. The default is an empty named
-tuple. Prefer named fields such as `(; e_value=1e-6)`; `hhalign_score`, `probability`,
-and `e_value` properties are copied to sample output. Other information remains
-available to custom normalizers. These fields do not supply identity counts or
-change the raw score, and may contain missing or non-finite values.
+Return optional tool output. The default is an empty named tuple. Iduna copies
+the properties `hhalign_score`, `probability` and `e_value` to `scores.csv`.
+Other properties are available to custom normalizers. Diagnostic values can be
+missing or non-finite.
 """
-score_diagnostics(::ScoreResult) = (;)
-score_diagnostics(score::Union{IdentityScore, RawScore}) = score.diagnostics
+score_diagnostics(::_Score) = (;)
+score_diagnostics(score::Union{IdentityCounts, RawScore}) = score.diagnostics
 
 # Check extension results once at the callback boundary, retaining values for output.
-function _validated_score_values(score::ScoreResult)
+function _validated_score_values(score::_Score)
     raw = _finite_score(raw_score(score)::Real, "Raw score")
     counts = identity_counts(score)::Union{Nothing, IdentityCounts}
     return raw, counts
-end
-
-function _require_identity_counts(score::ScoreResult)
-    counts = identity_counts(score)::Union{Nothing, IdentityCounts}
-    counts === nothing && throw(ArgumentError("This score has no identity counts."))
-    return counts
-end
-
-"""
-    NormalizationResult(value, normalization_score=missing)
-
-An immutable normalized component with finite Float64 values. A missing
-`normalization_score` means no denominator was supplied, as with `no_normalization`.
-Negative values and ratios above 100 are valid. Identity counts belong to the
-original score; normalization does not determine whether positions were compared.
-Invalid values raise `ArgumentError` at construction, not on field access.
-"""
-struct NormalizationResult
-    normalized_score::Float64
-    normalization_score::Union{Missing, Float64}
-    function NormalizationResult(value::Real, denominator::Union{Missing, Real} = missing)
-        normalized = _finite_score(value, "Normalized score")
-        scale = ismissing(denominator) ? missing :
-                _finite_score(denominator, "Normalization score")
-        return new(normalized, scale)
-    end
 end

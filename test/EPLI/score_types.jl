@@ -6,14 +6,13 @@ struct TypedTestNormalizer end
 function (::TypedTestNormalizer)(score; reference_score)
     Iduna.EPLI.self_reference_normalization(score; reference_score)
 end
-Iduna.EPLI.requires_reference_score(::TypedTestNormalizer) = true
 
 @testset "Scientific score invariants" begin
     E = Iduna.EPLI
     for invalid in (NaN, Inf, -Inf, big"1e1000")
         @test_throws ArgumentError E.RawScore(invalid)
-        @test_throws ArgumentError E.NormalizationResult(invalid)
-        @test_throws ArgumentError E.NormalizationResult(1, invalid)
+        @test_throws ArgumentError E._normalization_result(invalid)
+        @test_throws ArgumentError E._normalization_result(1, invalid)
         @test_throws ArgumentError Iduna.EPLIScore(invalid)
         @test_throws ArgumentError Iduna.SeedSelection(pid = 10, epli = invalid,
             stockholm_path = "seed.sto", summary_path = "summary.csv")
@@ -22,32 +21,34 @@ Iduna.EPLI.requires_reference_score(::TypedTestNormalizer) = true
         (0, big(typemax(Int)) + 1))
         @test_throws ArgumentError E.IdentityCounts(pair...)
     end
-    counts = E.IdentityCounts(3.0, 4)
-    score = E.IdentityScore(counts; diagnostics = (; probability = missing))
-    @test E.raw_score(score) === 3.0
-    @test score isa E.ScoreResult
-    @test E.comparable_positions_normalization(score).normalized_score == 75
+    counts = E.IdentityCounts(3.0, 4; diagnostics = (; probability = missing))
+    @test E.raw_score(counts) === 3.0
+    @test counts isa E.ScoreResult
+    @test E.identity_counts(counts) === counts
+    @test ismissing(counts.diagnostics.probability)
+    @test E.comparable_positions_normalization(counts).normalized_score == 75
     @test_throws ArgumentError E.comparable_positions_normalization(E.RawScore(1))
-    zero = E.comparable_positions_normalization(E.IdentityScore(E.IdentityCounts(0, 0)))
-    @test zero isa E.NormalizationResult
+    zero = E.comparable_positions_normalization(E.IdentityCounts(0, 0))
+    @test zero isa NamedTuple
     @test zero.normalized_score === 0.0
     @test zero.normalization_score === 0.0
-    @test E.comparable_positions_normalization(E.IdentityScore(E.IdentityCounts(0, 4))).normalization_score ==
+    @test E.comparable_positions_normalization(E.IdentityCounts(0, 4)).normalization_score ==
           4
     for value in (0.0, -0.0), denominator in (0.0, -0.0)
 
-        result = E.NormalizationResult(value, denominator)
+        result = E._normalization_result(value, denominator)
         @test result.normalized_score === value
         @test result.normalization_score === denominator
     end
     @test E.raw_score(E.RawScore(-2)) === -2.0
-    @test E.no_normalization(E.RawScore(-2)).normalized_score === -2.0
+    @test E.no_normalization(E.RawScore(-2)) === -2.0
     @test E.self_reference_normalization(E.RawScore(15);
         reference_score = E.RawScore(10)).normalized_score === 150.0
     @test E.self_reference_normalization(E.RawScore(15);
         reference_score = E.RawScore(-10)).normalized_score === -150.0
-    @test !E.requires_reference_score(E.no_normalization)
-    @test E.requires_reference_score(E.self_reference_normalization)
+    @test E.no_normalization(-2) === -2.0
+    @test E.raw_score(3 // 4) === 0.75
+    @test_throws ArgumentError E.raw_score(Inf)
     @test E.RawScore(1) isa E.ScoreResult
     @test E.RawScore(1).counts === nothing
     diagnostics = Dict(:value => NaN)
@@ -105,9 +106,8 @@ end
     no_positions = replace(block, "A-C 2" => "--- 0", "| |" => "   ")
     @test E._identity_counts_from_codes(E._get_codes(no_positions)...) ==
           E.IdentityCounts(0, 0)
-    @test E.comparable_positions_normalization(E.IdentityScore(
-        E._identity_counts_from_codes(E._get_codes(no_positions)...))).normalized_score ===
-          0.0
+    empty_counts = E._identity_counts_from_codes(E._get_codes(no_positions)...)
+    @test E.comparable_positions_normalization(empty_counts).normalized_score === 0.0
     for malformed in ("", "unrecognized output", "Probab=99\n",
         replace(block, "Q query" => "query"), replace(block, "T query" => "target"),
         replace(block, "          | |\n" => ""),
@@ -216,7 +216,7 @@ end
         @test ismissing(E._parse_hhalign_float("Score=$(token)", "Score"))
         diagnostics = E._hhalign_summary("Probab=99 E-value=$(token) Score=10")
         @test ismissing(diagnostics.e_value)
-        @test E.raw_score(E.IdentityScore(E.IdentityCounts(1, 2); diagnostics)) == 1.0
+        @test E.raw_score(E.IdentityCounts(1, 2; diagnostics)) == 1.0
         @test E.raw_score(E.RawScore(diagnostics.hhalign_score; diagnostics)) == 10.0
     end
     for (token, value) in (("nan", NaN), ("-nan", NaN), ("inf", Inf),
@@ -224,7 +224,7 @@ end
         diagnostics = E._hhalign_summary("Probab=99 E-value=$(token) Score=$(token)")
         @test isequal(diagnostics.e_value, value)
         @test isequal(diagnostics.hhalign_score, value)
-        @test E.raw_score(E.IdentityScore(E.IdentityCounts(1, 2); diagnostics)) == 1.0
+        @test E.raw_score(E.IdentityCounts(1, 2; diagnostics)) == 1.0
         @test_throws ArgumentError E.RawScore(diagnostics.hhalign_score)
     end
 end
@@ -371,7 +371,7 @@ end
         input = write_epli_test_input(tmp)
         result = E.epli_score(input, joinpath(tmp, "typed"), copy_aligner;
             score_fn = TypedTestScore(), normalization_fn = TypedTestNormalizer(),
-            sample_count = 2, progress_enabled = false)
+            compute_reference_self_score = true, sample_count = 2, progress_enabled = false)
         @test result.epli isa Iduna.EPLIScore
         @test result.epli.value == -20
         @test E.raw_score(result.reference_score) == 10
@@ -380,9 +380,10 @@ end
         @test all(row -> ismissing(row.no_comparable_positions), result.rows)
         for normalization_fn in (E.comparable_positions_normalization,
             E.no_normalization, E.self_reference_normalization,
-            (score; kwargs...) -> E.NormalizationResult(0))
-            score_fn = (args...; label, kwargs...) -> E.IdentityScore(
-                label == "reference_self" ? E.IdentityCounts(2, 2) : E.IdentityCounts(0, 0))
+            (score; kwargs...) -> 0)
+            score_fn = (args...; label, kwargs...) -> label == "reference_self" ?
+                                                      E.IdentityCounts(2, 2) :
+                                                      E.IdentityCounts(0, 0)
             result = E.epli_score(
                 input, joinpath(tmp, string(normalization_fn)), copy_aligner;
                 score_fn, normalization_fn, sample_count = 2, progress_enabled = false)
@@ -395,7 +396,7 @@ end
         # The evidence follows validated counts even for negative profile scores,
         # and unavailable counts remain distinct from observed zero matches.
         scores = [E.RawScore(-2; counts = E.IdentityCounts(0, 0)),
-            E.IdentityScore(E.IdentityCounts(0, 4)), E.RawScore(0)]
+            E.IdentityCounts(0, 4), E.RawScore(0)]
         score_fn = (args...; label, kwargs...) -> scores[parse(Int, last(split(label, '_')))]
         result = E.epli_score(input, joinpath(tmp, "mixed_counts"), copy_aligner;
             score_fn, normalization_fn = E.no_normalization,

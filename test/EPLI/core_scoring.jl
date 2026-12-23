@@ -14,12 +14,16 @@ using MIToS.MSA: AnnotatedSequence
             ("reference_tuple",
                 (; score_fn = tuple_reference_score,
                     compute_reference_self_score = true)),
-            ("normalization_scalar",
+            ("normalization_missing",
                 (; score_fn = valid_score,
-                    normalization_fn = (score; kwargs...) -> 10.0)),
-            ("normalization_tuple",
+                    normalization_fn = (score; kwargs...) -> missing)),
+            ("missing_value",
                 (; score_fn = valid_score,
-                    normalization_fn = (score; kwargs...) -> (; normalized_score = 10.0)))
+                    normalization_fn = (score; kwargs...) -> (; normalization_score = 10))),
+            ("invalid_denominator",
+                (; score_fn = valid_score,
+                    normalization_fn = (score; kwargs...) -> (;
+                        normalized_score = 1, normalization_score = "bad")))
         )
         for (label, callbacks) in cases
             workdir = joinpath(tmp, label)
@@ -28,6 +32,46 @@ using MIToS.MSA: AnnotatedSequence
             @test !isfile(joinpath(workdir, "scores.csv"))
             @test !isfile(joinpath(workdir, "summary.csv"))
         end
+    end
+end
+
+@testset "Numbers and counts as callback results" begin
+    E = Iduna.EPLI
+    mktempdir() do tmp
+        input = write_epli_test_input(tmp)
+        function run_sample(name, score_fn, normalization_fn)
+            return E.epli_score(input, joinpath(tmp, name), copy_aligner;
+                score_fn, normalization_fn, sample_count = 1, progress_enabled = false)
+        end
+        number = (args...; kwargs...) -> Float32(0.75)
+        result = run_sample("number", number, E.no_normalization)
+        @test Iduna.epli_value(result) === 0.75
+        @test result.reference_score === nothing
+        @test only(result.rows).raw_score === 0.75
+        @test ismissing(only(result.rows).normalization_score)
+        @test ismissing(only(result.rows).no_comparable_positions)
+
+        counts = E.IdentityCounts(3, 4; diagnostics = (; e_value = 0.01))
+        counted = (args...; kwargs...) -> counts
+        result = run_sample("counts", counted, E.comparable_positions_normalization)
+        row = only(E.CSV.File(result.scores_path))
+        @test (row.raw_score, row.normalized_score, row.normalization_score) == (3, 75, 4)
+        @test (row.matched_positions, row.comparable_positions) == (3, 4)
+        @test row.e_value == 0.01
+
+        function as_tuple(value; reference_score)
+            @test value === counts
+            @test reference_score === nothing
+            return (; normalized_score = 3 // 4)
+        end
+        result = run_sample("tuple", counted, as_tuple)
+        @test only(result.rows).normalized_score === 0.75
+        @test ismissing(only(result.rows).normalization_score)
+
+        numeric_score = (args...; label, kwargs...) -> label == "reference_self" ? 4 : 3
+        result = run_sample("reference", numeric_score, E.self_reference_normalization)
+        @test result.reference_score === 4
+        @test Iduna.epli_value(result) === 75.0
     end
 end
 
@@ -96,13 +140,13 @@ end
         normalization_calls = Ref(0)
         observed_normalization = (score; kwargs...) -> begin
             normalization_calls[] += 1
-            return E.NormalizationResult(90)
+            return 90
         end
         function invalid_reference_score(args...; label, kwargs...)
             value = label == "reference_self" ? NaN : 10
             return E.RawScore(value)
         end
-        invalid_normalization = (score; kwargs...) -> E.NormalizationResult(NaN)
+        invalid_normalization = (score; kwargs...) -> NaN
         # The constructor tests cover NaN and both infinities. Here each boundary
         # must stop the pipeline before aggregation or output, using NaN as a probe.
         cases = (
@@ -115,7 +159,11 @@ end
                     compute_reference_self_score = true)),
             ("normalization",
                 (; score_fn = constant_score_callback(10),
-                    normalization_fn = invalid_normalization))
+                    normalization_fn = invalid_normalization)),
+            ("denominator",
+                (; score_fn = constant_score_callback(10),
+                    normalization_fn = (score; kwargs...) -> (;
+                        normalized_score = 1, normalization_score = Inf)))
         )
         for (label, callbacks) in cases
             workdir = joinpath(tmp, label)
@@ -128,6 +176,7 @@ end
         # Subtyping alone cannot guarantee valid values. Both callback boundaries
         # must reject bad extension data even when the normalizer would ignore it.
         invalid_custom_scores = (
+            ("number", NaN, ArgumentError),
             ("nan", CustomRawScore(NaN), ArgumentError),
             ("inf", CustomRawScore(Inf), ArgumentError),
             ("negative_inf", CustomRawScore(-Inf), ArgumentError),
@@ -190,7 +239,7 @@ end
         normalization_fn = (value; kwargs...) -> begin
             @test Iduna.EPLI.score_diagnostics(value).custom_metadata === :preserved
             @test Iduna.EPLI.score_diagnostics(value).matched_positions == 12
-            return Iduna.EPLI.NormalizationResult(150)
+            return 150
         end
         result = Iduna.EPLI.epli_score(input, joinpath(tmp, "run"), copy_aligner;
             score_fn, normalization_fn, sample_count = 1, sample_seed = 1,
@@ -225,10 +274,10 @@ mktempdir() do tmp
         end
         n_sample = Iduna.EPLI.nsequences(
             Iduna.EPLI.read_file(sample_msa, Iduna.EPLI.FASTA))
-        return Iduna.EPLI.IdentityScore(Iduna.EPLI.IdentityCounts(10 * n_sample, 100))
+        return Iduna.EPLI.IdentityCounts(10 * n_sample, 100)
     end
-    normalization_fn = (score; reference_score = nothing) -> Iduna.EPLI.NormalizationResult(
-        Iduna.EPLI.raw_score(score) + 1, -1)
+    normalization_fn = (score; reference_score = nothing) -> (;
+        normalized_score = Iduna.EPLI.raw_score(score) + 1, normalization_score = -1)
 
     result = Iduna.EPLI.epli_score(input, joinpath(tmp, "run"), copy_aligner;
         score_fn,

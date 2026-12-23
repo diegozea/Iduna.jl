@@ -21,9 +21,10 @@ function _score_sample(spec,
         error("Sample MSA FASTA is missing: $(sample_msa_fasta).")
     score = score_fn(reference_msa_fasta, sample_msa_fasta;
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
-        label = spec.sample_label)::ScoreResult
+        label = spec.sample_label)::_Score
     raw, counts = _validated_score_values(score)
-    normalized = normalization_fn(score; reference_score)::NormalizationResult
+    result = normalization_fn(score; reference_score)::Union{Real, NamedTuple}
+    normalized = _normalization_result(result)
     diagnostics = score_diagnostics(score)
     n_reference = spec.n_sequences_reference
     n_sample = spec.n_sequences_sample === nothing ?
@@ -57,7 +58,7 @@ function _reference_self_score(reference_msa_fasta::AbstractString,
     compute_reference_self_score || return nothing
     score = score_fn(reference_msa_fasta, reference_msa_fasta;
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
-        label = "reference_self")::ScoreResult
+        label = "reference_self")::_Score
     _validated_score_values(score)
     return score
 end
@@ -114,7 +115,8 @@ function _score_alignment_samples(reference_msa_fasta::AbstractString,
         scores_path::Union{Nothing, AbstractString} = nothing,
         logs_dir::Union{Nothing, AbstractString} = nothing,
         overwrite::Bool = false,
-        compute_reference_self_score::Bool = requires_reference_score(normalization_fn),
+        compute_reference_self_score::Bool = normalization_fn ===
+                                             self_reference_normalization,
         progress_desc::AbstractString = "Scoring EPLI samples: ",
         progress_output::IO = stderr,
         progress_enabled::Bool = _terminal_progress_enabled(progress_output),
@@ -170,7 +172,10 @@ Compute EPLI for an aligner over sequence-row subsamples.
 # Keywords
 
 - `score_fn = hhsuite_identity_score`: pairwise profile score function.
-- `normalization_fn = comparable_positions_normalization`: score normalization.
+- `normalization_fn = comparable_positions_normalization`: scale each sample score.
+- `compute_reference_self_score`: compare the reference alignment with itself once
+  and pass the result to the normalizer. Defaults to `true` for
+  `self_reference_normalization` and `false` otherwise.
 - `aligner_args::Cmd = Cmd(String[])`: extra command arguments passed to `aligner_fn`.
 - `sample_count::Integer = 45`: number of sequence-row samples.
 - `sample_fraction::Real = 0.8`: fraction of non-reference rows per sample.
@@ -178,19 +183,22 @@ Compute EPLI for an aligner over sequence-row subsamples.
 - `reference_sequence = nothing`: reference sequence name, or first row when `nothing`.
 - `overwrite::Bool = false`: rebuild existing output files.
 
-# Score Contract
+# Custom functions
 
-Score callbacks return a subtype of `ScoreResult`, such as `RawScore` or
-`IdentityScore`. Custom types implement `raw_score` and may implement
-`identity_counts` and `score_diagnostics`. Raw values and counts are checked
-before normalization. Normalizers receive the original score object and return
-`NormalizationResult`. A reference self score,
-when requested, follows the same score contract. Other return types raise `TypeError`.
-Raw scores, normalized scores and the final EPLI must be finite Float64 values.
-An optional `normalization_score` must be finite or `missing`. Invalid scores
-raise `ArgumentError` at construction or at the callback boundary. Parallel scoring
-reports callback failures as task failures. Samples are never silently discarded.
-Finite negative scores and normalization ratios above 100 remain valid.
+`score_fn(reference_path, sample_path; logs_dir, label)` receives two aligned FASTA
+paths, an optional log directory and a label for the comparison. Return
+`IdentityCounts` for the default percentage calculation. For a numerical score,
+return a real number or a `RawScore` and choose a suitable normalizer.
+
+`normalization_fn(score; reference_score)` receives the original score and the
+reference self score, or `nothing` when it was not requested. Return a number or
+a named tuple with `normalized_score` and an optional `normalization_score`
+(the divisor recorded in `scores.csv`).
+
+Scores and supplied divisors must convert to finite `Float64` values. Negative
+scores and percentages above 100 are allowed. An invalid sample or reference
+score stops the run before Iduna writes the score tables. Failures in parallel
+tasks are reported as task errors.
 """
 function epli_score(
         input::Union{AbstractString, AbstractMultipleSequenceAlignment,
@@ -205,7 +213,8 @@ function epli_score(
         sample_seed::Union{Nothing, Integer} = nothing,
         reference_sequence = nothing,
         overwrite::Bool = false,
-        compute_reference_self_score::Bool = requires_reference_score(normalization_fn),
+        compute_reference_self_score::Bool = normalization_fn ===
+                                             self_reference_normalization,
         progress_output::IO = stderr,
         progress_enabled::Bool = _terminal_progress_enabled(progress_output))
     input_source = input isa AbstractString ? "fasta" :
