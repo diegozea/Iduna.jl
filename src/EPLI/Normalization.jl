@@ -18,7 +18,7 @@ end
 
 function _comparable_positions_normalization(score::_Score;
         reference_score::Union{Nothing, _Score} = nothing)
-    counts = identity_counts(score)::Union{Nothing, IdentityCounts}
+    counts = _identity_counts(score)
     counts === nothing && throw(ArgumentError("This score has no identity counts."))
     comparable = counts.comparable_positions
     comparable == 0 && return _normalization_result(0.0, 0.0)
@@ -29,10 +29,8 @@ function _self_reference_normalization(score::_Score;
         reference_score::Union{Nothing, _Score} = nothing)
     reference_score === nothing &&
         error("Normalization with :self_reference requires a reference self score.")
-    # Custom score types may return integers or narrower floats. Convert before
-    # arithmetic so their numeric representation does not change the result.
-    numerator = _finite_score(raw_score(score)::Real, "Raw score")
-    denominator = _finite_score(raw_score(reference_score)::Real, "Reference self score")
+    numerator = raw_score(score)
+    denominator = raw_score(reference_score)
     denominator == 0.0 &&
         error("Cannot use self-reference normalization when the reference self score is zero.")
     return _percentage_result(numerator, denominator)

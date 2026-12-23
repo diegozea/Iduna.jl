@@ -22,14 +22,15 @@ function _score_sample(spec,
     score = score_fn(reference_msa_fasta, sample_msa_fasta;
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
         label = spec.sample_label)::_Score
-    raw, counts = _validated_score_values(score)
+    raw = raw_score(score)
+    counts = _identity_counts(score)
     normalized = if normalizer === nothing
         (; normalized_score = raw, normalization_score = missing)
     else
         result = normalizer(score; reference_score)::Union{Real, NamedTuple}
         _normalization_result(result)
     end
-    diagnostics = score_diagnostics(score)
+    diagnostics = _score_diagnostics(score)
     n_reference = spec.n_sequences_reference
     n_sample = spec.n_sequences_sample === nothing ?
                nsequences(read_file(sample_msa_fasta, FASTA)) :
@@ -63,7 +64,8 @@ function _reference_self_score(reference_msa_fasta::AbstractString,
     score = score_fn(reference_msa_fasta, reference_msa_fasta;
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
         label = "reference_self")::_Score
-    _validated_score_values(score)
+    # Validate a bare number even if a custom normalizer ignores the reference.
+    score isa Real && raw_score(score)
     return score
 end
 
@@ -195,7 +197,8 @@ Compute EPLI for an aligner over sequence-row subsamples.
 `score_fn(reference_path, sample_path; logs_dir, label)` receives two aligned FASTA
 paths, an optional log directory and a label for the comparison. Return
 `IdentityCounts` for the default percentage calculation. For a numerical score,
-return a real number or a `RawScore` and choose a suitable normalizer.
+return a real number or a `RawScore` and choose a suitable normalizer. Use the
+`diagnostics` keyword of either constructor to attach your own data.
 
 With `normalization=f`, Iduna calls `f(score; reference_score)` with the original
 score and the reference self score, or `nothing` when it was not requested.

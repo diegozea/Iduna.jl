@@ -7,10 +7,42 @@ function (::TypedTestNormalizer)(score; reference_score)
     return 100 * Iduna.EPLI.raw_score(score) / Iduna.EPLI.raw_score(reference_score)
 end
 
+@testset "Score constructors" begin
+    E = Iduna.EPLI
+    # Fieldwise constructors would bypass the checks in the inner constructors.
+    @test_throws MethodError E.IdentityCounts(3, 2, nothing)
+    @test_throws MethodError E.IdentityCounts{Nothing}(3, 2, nothing)
+    @test_throws MethodError E.RawScore(NaN, nothing, nothing)
+    @test_throws MethodError E.RawScore{Nothing}(NaN, nothing, nothing)
+    for invalid in (missing, (3, 4), (; matched_positions = 3, comparable_positions = 4))
+        @test_throws TypeError E.RawScore(1; counts = invalid)
+    end
+
+    limit = typemax(Int)
+    counts = E.IdentityCounts(big(limit), UInt(limit))
+    @test counts.matched_positions === counts.comparable_positions === limit
+    @test_throws ArgumentError E.IdentityCounts(0, UInt(limit) + UInt(1))
+    @test_throws ArgumentError E.IdentityCounts(0, 3 // 2)
+    @test_throws ArgumentError E.IdentityCounts(2, 1; diagnostics = TestDiagnostics(0, :ok))
+    if Sys.WORD_SIZE == 64
+        # Both integers would look equal if converted to Float64 before comparison.
+        @test_throws ArgumentError E.IdentityCounts(2^53 + 1, 2.0^53)
+        @test_throws ArgumentError E.IdentityCounts(0, Float64(limit))
+    end
+
+    diagnostics = TestDiagnostics(Inf, :extra)
+    score = E.RawScore(-0.0f0; counts, diagnostics)
+    @test score.counts === counts
+    @test score.diagnostics === diagnostics
+    @test E.raw_score(score) === -0.0
+    @test_throws ArgumentError E.RawScore(Inf; counts, diagnostics)
+end
+
 @testset "Scientific score invariants" begin
     E = Iduna.EPLI
     for invalid in (NaN, Inf, -Inf, big"1e1000")
         @test_throws ArgumentError E.RawScore(invalid)
+        @test_throws ArgumentError E.raw_score(invalid)
         @test_throws ArgumentError E._normalization_result(invalid)
         @test_throws ArgumentError E._normalization_result(1, invalid)
         @test_throws ArgumentError Iduna.EPLIScore(invalid)
@@ -23,8 +55,8 @@ end
     end
     counts = E.IdentityCounts(3.0, 4; diagnostics = (; probability = missing))
     @test E.raw_score(counts) === 3.0
-    @test counts isa E.ScoreResult
-    @test E.identity_counts(counts) === counts
+    @test counts.matched_positions === 3
+    @test counts.comparable_positions === 4
     @test ismissing(counts.diagnostics.probability)
     @test E._comparable_positions_normalization(counts).normalized_score == 75
     if Sys.WORD_SIZE == 64
@@ -58,8 +90,6 @@ end
     @test E._self_reference_normalization(E.RawScore(15);
         reference_score = E.RawScore(-10)).normalized_score === -150.0
     @test E.raw_score(3 // 4) === 0.75
-    @test_throws ArgumentError E.raw_score(Inf)
-    @test E.RawScore(1) isa E.ScoreResult
     @test E.RawScore(1).counts === nothing
     diagnostics = Dict(:value => NaN)
     raw = E.RawScore(2; diagnostics)

@@ -8,28 +8,19 @@ end
 # Construct inside the callback so invalid values fail at the scoring boundary.
 constant_score_callback(value) = (args...; kwargs...) -> Iduna.EPLI.RawScore(value)
 
-# These test types deliberately accept unchecked data to exercise callback validation.
-struct CustomRawScore{V} <: Iduna.EPLI.ScoreResult
-    value::V
+# Track conversions of a plain number without extending Iduna's accessors.
+struct CountedReal{R} <: Real
+    reads::R
 end
-Iduna.EPLI.raw_score(score::CustomRawScore) = score.value
-
-struct CountedRawScore <: Iduna.EPLI.ScoreResult
-    reads::Base.RefValue{Int}
-end
-function Iduna.EPLI.raw_score(score::CountedRawScore)
-    score.reads[] += 1
-    return -0.0f0
+function Base.Float64(value::CountedReal)
+    value.reads[] += 1
+    return -0.0
 end
 
-struct CustomCountScore{C, D} <: Iduna.EPLI.ScoreResult
-    value::Float64
-    evidence::C
-    details::D
+struct TestDiagnostics
+    e_value::Float64
+    note::Symbol
 end
-Iduna.EPLI.raw_score(score::CustomCountScore) = score.value
-Iduna.EPLI.identity_counts(score::CustomCountScore) = score.evidence
-Iduna.EPLI.score_diagnostics(score::CustomCountScore) = score.details
 
 function sample_size_score(reference_msa, sample_msa; kwargs...)
     n_sample = Iduna.EPLI.nsequences(Iduna.EPLI.read_file(sample_msa, Iduna.EPLI.FASTA))

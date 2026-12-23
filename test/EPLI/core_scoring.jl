@@ -131,7 +131,7 @@ end
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
         reads = Ref(0)
-        score = CountedRawScore(reads)
+        score = CountedReal(reads)
         result = E.epli_score(input, joinpath(tmp, "raw"), copy_aligner;
             score_fn = (args...; kwargs...) -> score, normalization = :none,
             sample_count = 1, progress_enabled = false)
@@ -143,30 +143,21 @@ end
     end
 end
 
-@testset "Custom score implementations" begin
+@testset "Plain numbers and scores with custom diagnostics" begin
     E = Iduna.EPLI
-    @test isabstracttype(E.ScoreResult)
-    raw = CustomRawScore(Float32(-2))
-    @test E.identity_counts(raw) === nothing
-    @test E.score_diagnostics(raw) == (;)
-    @test_throws ArgumentError E._comparable_positions_normalization(raw)
-    # Custom numeric storage must not introduce integer or Float32 overflow.
+    @test_throws ArgumentError E._comparable_positions_normalization(1)
     for value in (typemax(Int), floatmax(Float32), 3 // 4)
-        normalized = E._self_reference_normalization(CustomRawScore(value);
-            reference_score = CustomRawScore(value))
-        @test normalized.normalized_score ≈ 100.0
+        normalized = E._self_reference_normalization(value; reference_score = value)
+        @test normalized.normalized_score === 100.0
         @test normalized.normalization_score === Float64(value)
     end
     for invalid in (NaN, Inf, -Inf)
-        @test_throws ArgumentError E._self_reference_normalization(CustomRawScore(invalid);
-            reference_score = CustomRawScore(1))
-        @test_throws ArgumentError E._self_reference_normalization(CustomRawScore(1);
-            reference_score = CustomRawScore(invalid))
+        @test_throws ArgumentError E._self_reference_normalization(invalid; reference_score = 1)
+        @test_throws ArgumentError E._self_reference_normalization(1; reference_score = invalid)
     end
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
-        score_fn = (args...; label, kwargs...) -> label == "reference_self" ?
-                                                  CustomRawScore(4) : raw
+        score_fn = (args...; label, kwargs...) -> label == "reference_self" ? 4 : -2.0f0
         for (normalization, expected) in ((:none, -2.0), (:self_reference, -50.0))
             result = E.epli_score(
                 input, joinpath(tmp, string(normalization)), copy_aligner;
@@ -177,18 +168,13 @@ end
             @test ismissing(only(result.rows).e_value)
         end
 
+        diagnostics = TestDiagnostics(Inf, :preserved)
         for counts in (E.IdentityCounts(3, 4), E.IdentityCounts(0, 0))
-            score = CustomCountScore(-2.0, counts, (; e_value = Inf, note = :preserved))
-            function normalize_custom(value; reference_score)
-                @test value === score # The normalizer receives the user's own type.
-                @test E.score_diagnostics(value).note === :preserved
-                return E._comparable_positions_normalization(value)
-            end
+            score = E.RawScore(-2.0; counts, diagnostics)
             result = E.epli_score(
                 input, joinpath(tmp, "counts_$(counts.comparable_positions)"),
                 copy_aligner; score_fn = (args...; kwargs...) -> score,
-                normalization = normalize_custom, sample_count = 1,
-                sample_seed = 1, progress_enabled = false)
+                sample_count = 1, sample_seed = 1, progress_enabled = false)
             row = only(result.rows)
             @test Iduna.epli_value(result) ==
                   (counts.comparable_positions == 0 ? 0.0 : 75.0)
@@ -198,6 +184,18 @@ end
             @test row.no_comparable_positions == iszero(counts.comparable_positions)
             @test row.e_value === Inf
         end
+
+        function read_diagnostics(value; reference_score)
+            @test value.diagnostics === diagnostics
+            @test reference_score.diagnostics === diagnostics
+            @test value.diagnostics.note === :preserved
+            return E.raw_score(value)
+        end
+        result = E.epli_score(input, joinpath(tmp, "diagnostics"), copy_aligner;
+            score_fn = (args...; kwargs...) -> E.RawScore(-2; diagnostics),
+            normalization = read_diagnostics, compute_reference_self_score = true,
+            sample_count = 1, progress_enabled = false)
+        @test Iduna.epli_value(result) === -2.0
     end
 end
 
@@ -241,19 +239,16 @@ end
             @test !isfile(joinpath(workdir, "summary.csv"))
         end
 
-        # Subtyping alone cannot guarantee valid values. Both callback boundaries
-        # must reject bad extension data even when the normalizer would ignore it.
-        invalid_custom_scores = (
-            ("number", NaN, ArgumentError),
-            ("nan", CustomRawScore(NaN), ArgumentError),
-            ("inf", CustomRawScore(Inf), ArgumentError),
-            ("negative_inf", CustomRawScore(-Inf), ArgumentError),
-            ("overflow", CustomRawScore(big"1e1000"), ArgumentError),
-            ("nonnumeric", CustomRawScore("bad"), TypeError),
-            ("counts", CustomCountScore(1.0, (; matched = 3, comparable = 2), (;)),
-                TypeError),
-            ("missing_counts", CustomCountScore(1.0, missing, (;)), TypeError))
-        for (name, bad_score, error_type) in invalid_custom_scores
+        # Check both callback boundaries even when the normalizer ignores its inputs.
+        invalid_scores = (
+            ("nan", NaN, ArgumentError),
+            ("inf", Inf, ArgumentError),
+            ("negative_inf", -Inf, ArgumentError),
+            ("overflow", big"1e1000", ArgumentError),
+            ("nonnumeric", "bad", TypeError),
+            ("missing", missing, TypeError),
+            ("diagnostics_only", TestDiagnostics(0, :extra), TypeError))
+        for (name, bad_score, error_type) in invalid_scores
             for (stage, self_score) in (("sample", false), ("reference", true))
                 score_fn = (args...; label, kwargs...) -> begin
                     if self_score && label != "reference_self"
@@ -305,8 +300,8 @@ end
                 custom_metadata = :preserved))
         score_fn = (reference, sample; kwargs...) -> score
         normalization = (value; kwargs...) -> begin
-            @test Iduna.EPLI.score_diagnostics(value).custom_metadata === :preserved
-            @test Iduna.EPLI.score_diagnostics(value).matched_positions == 12
+            @test value.diagnostics.custom_metadata === :preserved
+            @test value.diagnostics.matched_positions == 12
             return 150
         end
         result = Iduna.EPLI.epli_score(input, joinpath(tmp, "run"), copy_aligner;
