@@ -11,6 +11,9 @@
                 cp(source, destination; force = true)
             elseif mode[] === :alternate
                 return (; fasta_path = cp(source, destination * ".tmp"))
+            elseif mode[] === :symlink
+                cp(source, destination * ".tmp")
+                symlink(basename(destination) * ".tmp", destination)
             elseif mode[] === :partial
                 write(destination, "unfinished")
                 error("test interruption")
@@ -23,9 +26,9 @@
             end
             return nothing
         end
-        score_fn = (args...; kwargs...) -> (; raw_score = 5.0)
+        score_fn = (args...; kwargs...) -> Iduna.EPLI.RawScore(5)
         score = (; overwrite = false) -> Iduna.EPLI.epli_score(input, workdir, callback;
-            score_fn, normalization_fn = Iduna.EPLI.no_normalization, overwrite,
+            score_fn, normalization = :none, overwrite,
             sample_count = 1, sample_seed = 42, progress_enabled = false)
         result = score()
         output = result.reference_msa_fasta
@@ -37,7 +40,7 @@
         @test score().reference_msa_fasta == output
         @test calls[] == 2
 
-        for failure in (:skip, :return_path, :return_tuple, :old_path, :partial)
+        for failure in (:skip, :return_path, :return_tuple, :old_path, :partial, :symlink)
             mode[] = failure
             @test_throws ErrorException score(; overwrite = true)
             @test !isfile(marker)

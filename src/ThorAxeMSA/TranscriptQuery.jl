@@ -82,7 +82,8 @@ function _ensure_cached_thoraxe_input(source_dir::AbstractString,
         if !samefile(source, dest)
             isdir(dest) && safe_rm(dest, workdir)
             mkpath(dirname(dest))
-            cp(source, dest; force = true)
+            # Copy the bundle itself so metadata writes cannot follow a copied root link.
+            cp(realpath(source), dest; force = true)
         end
         _has_valid_ensembl_bundle(dest) ||
             error("Copied ThorAxe input bundle at $(dest) is incomplete.")

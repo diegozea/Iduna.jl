@@ -128,10 +128,16 @@ end
 end
 
 @testset "cached input allows disjoint directories" begin
-    for layout in (:prefix_sibling, :missing_workdir)
+    for layout in (:prefix_sibling, :missing_workdir, :absolute_link, :relative_link)
         mktempdir() do tmp
             workdir = layout === :prefix_sibling ? tmp : joinpath(tmp, "new", "work")
             source = write_test_ensembl_bundle(joinpath(tmp, "thoraxe_input_archive"))
+            if layout in (:absolute_link, :relative_link)
+                link = joinpath(tmp, "source")
+                symlink(layout === :absolute_link ? source : basename(source), link;
+                    dir_target = true)
+                source = link
+            end
             write(joinpath(source, "user-notes.txt"), "Preserve supplied source.\n")
             before = cached_input_tree_snapshot(source)
             target = Iduna.ResolvedTarget(;
@@ -141,6 +147,7 @@ end
             @test Iduna.ThorAxeMSA._ensure_transcript_query(target, workdir;
                 cached_input_dir = source, specieslist = "homo_sapiens") == dest
             @test cached_input_tree_snapshot(source) == before
+            @test !islink(dest) && !samefile(dest, source)
             @test Iduna.ThorAxeMSA._has_valid_ensembl_bundle(dest)
             @test read(joinpath(dest, "user-notes.txt"), String) ==
                   "Preserve supplied source.\n"

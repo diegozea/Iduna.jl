@@ -47,6 +47,7 @@ import URIs
         for bad in (merge(valid_state, Dict("schema_version" => 0)),
             filter(pair -> first(pair) != "schema_version", valid_state),
             merge(valid_state, Dict("status" => 1)),
+            merge(valid_state, Dict("status" => "do\0ne")),
             merge(valid_state, Dict("identity_hash" => 1)),
             merge(valid_state, Dict("output_root" => 1)),
             merge(valid_state, Dict("output_root" => root)),

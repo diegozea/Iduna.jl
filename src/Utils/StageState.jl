@@ -238,7 +238,7 @@ end
 
 function _stage_manifest_mismatch(state, expected_hash, stage_label)
     if get(state, "schema_version", nothing) !== _STAGE_STATE_SCHEMA_VERSION ||
-       !(get(state, "status", nothing) isa AbstractString)
+       !(get(state, "status", nothing) in ("running", "done", "failed", "skipped"))
         return (; reusable = false, status = :stale,
             warning = "$(stage_label) state has an unsupported schema or status; rebuilding.")
     end

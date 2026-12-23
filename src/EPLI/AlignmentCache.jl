@@ -129,6 +129,7 @@ function _build_alignment(aligner_fn::Function, input_fasta::AbstractString,
         _validate_alignment_output(input_records, path)
         # Explicit alternate paths outside staging belong to the callback.
         _is_within_directory(path, staging) || return path
+        islink(path) && error("The staged alignment must be a regular file.")
         return Base.rename(path, output_fasta)
     end
 end
