@@ -16,13 +16,11 @@ function _percentage_result(numerator::Float64, denominator::Float64)
     return _normalization_result(percent, denominator)
 end
 
-function _comparable_positions_normalization(score::_Score;
+function _comparable_positions_normalization(counts::IdentityCounts;
         reference_score::Union{Nothing, _Score} = nothing)
-    counts = _identity_counts(score)
-    counts === nothing && throw(ArgumentError("This score has no identity counts."))
     comparable = counts.comparable_positions
     comparable == 0 && return _normalization_result(0.0, 0.0)
-    return _percentage_result(Float64(counts.matched_positions), Float64(comparable))
+    return _percentage_result(raw_score(counts), Float64(comparable))
 end
 
 function _self_reference_normalization(score::_Score;

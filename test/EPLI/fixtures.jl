@@ -8,7 +8,7 @@ end
 # Construct inside the callback so invalid values fail at the scoring boundary.
 constant_score_callback(value) = (args...; kwargs...) -> Iduna.EPLI.RawScore(value)
 
-# Track conversions of a plain number without extending Iduna's accessors.
+# Track conversions performed by the RawScore constructor.
 struct CountedReal{R} <: Real
     reads::R
 end

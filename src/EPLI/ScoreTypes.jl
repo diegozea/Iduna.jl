@@ -30,40 +30,30 @@ function _identity_count(value::Real)
 end
 
 """
-    RawScore(value; counts=nothing, diagnostics=(;))
+    RawScore(value; diagnostics=(;))
 
-Attach optional `IdentityCounts` or tool output to a numerical score. The supplied
-value is independent of the counts. It must convert to a finite `Float64` or the
-constructor raises `ArgumentError`. Pass your own Julia object as `diagnostics`
-to keep extra fields available to a custom normalizer. A scoring function that
-only needs the number can return it directly.
+Return a numerical score from a scoring function. The constructor converts
+`value` to a `Float64` and raises `ArgumentError` if the result is non-finite.
+Use `diagnostics` to pass optional data to a custom normalizer.
+
+Choose `normalization=:none`, `:self_reference` or a custom callable.
+The default `:comparable_positions` requires `IdentityCounts`.
 """
 struct RawScore{D}
     raw_score::Float64
-    counts::Union{Nothing, IdentityCounts}
     diagnostics::D
-    function RawScore(value::Real; counts::Union{Nothing, IdentityCounts} = nothing,
-            diagnostics = (;))
-        raw = _finite_score(value, "Raw score")
-        return new{typeof(diagnostics)}(raw, counts, diagnostics)
+    function RawScore(value::Real; diagnostics = (;))
+        return new{typeof(diagnostics)}(_finite_score(value, "Raw score"), diagnostics)
     end
 end
 
-const _Score = Union{Real, IdentityCounts, RawScore}
+const _Score = Union{IdentityCounts, RawScore}
 
 """
     raw_score(score)
 
-Read the number before normalization as a `Float64`. For `IdentityCounts(3, 4)`
-this returns `3.0`. A real number must pass the same checks as a `RawScore`.
+Read the value before normalization as a `Float64`. For `IdentityCounts(3, 4)`
+this returns the number of matches, `3.0`. For `RawScore(12)` it returns `12.0`.
 """
-raw_score(score::Real) = RawScore(score).raw_score
 raw_score(score::IdentityCounts) = Float64(score.matched_positions)
 raw_score(score::RawScore) = score.raw_score
-
-_identity_counts(::Real) = nothing
-_identity_counts(score::IdentityCounts) = score
-_identity_counts(score::RawScore) = score.counts
-
-_score_diagnostics(::Real) = (;)
-_score_diagnostics(score::Union{IdentityCounts, RawScore}) = score.diagnostics

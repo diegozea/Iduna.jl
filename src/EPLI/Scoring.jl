@@ -21,14 +21,18 @@ function _score_sample(spec,
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
         label = spec.sample_label)::_Score
     raw = raw_score(score)
-    counts = _identity_counts(score)
     normalized = if normalizer === nothing
         (; normalized_score = raw, normalization_score = missing)
     else
         result = normalizer(score; reference_score)::Union{Real, NamedTuple}
         _normalization_result(result)
     end
-    diagnostics = _score_diagnostics(score)
+    diagnostics = score.diagnostics
+    matched_positions, comparable_positions = if score isa IdentityCounts
+        score.matched_positions, score.comparable_positions
+    else
+        missing, missing
+    end
     n_reference = spec.n_sequences_reference
     n_sample = spec.n_sequences_sample === nothing ?
                nsequences(read_file(sample_msa_fasta, FASTA)) :
@@ -41,14 +45,13 @@ function _score_sample(spec,
         normalized_score = normalized.normalized_score,
         epli_component = normalized.normalized_score,
         # Unknown counts are distinct from a measured absence of comparable positions.
-        no_comparable_positions = counts === nothing ? missing :
-                                  iszero(counts.comparable_positions),
+        no_comparable_positions = iszero(comparable_positions),
         n_sequences_reference = n_reference,
         n_sequences_sample = n_sample,
         reference_msa_fasta,
         sample_msa_fasta,
-        matched_positions = counts === nothing ? missing : counts.matched_positions,
-        comparable_positions = counts === nothing ? missing : counts.comparable_positions,
+        matched_positions,
+        comparable_positions,
         hhalign_score = _optional_score_field(diagnostics, :hhalign_score),
         probability = _optional_score_field(diagnostics, :probability),
         e_value = _optional_score_field(diagnostics, :e_value))
@@ -59,12 +62,9 @@ function _reference_self_score(reference_msa_fasta::AbstractString,
         score_fn,
         logs_dir::Union{Nothing, AbstractString})
     compute_reference_self_score || return nothing
-    score = score_fn(reference_msa_fasta, reference_msa_fasta;
+    return score_fn(reference_msa_fasta, reference_msa_fasta;
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
         label = "reference_self")::_Score
-    # Validate a bare number even if a custom normalizer ignores the reference.
-    score isa Real && raw_score(score)
-    return score
 end
 
 # Alignment Sample Summaries
@@ -146,7 +146,7 @@ Compute EPLI for an aligner over sequence-row subsamples.
 
 - `score_fn = hhsuite_identity_score`: pairwise profile score function.
 - `normalization = :comparable_positions`: choose how each score enters the median.
-  The default gives the percentage of matches and requires identity counts.
+  The default gives the percentage of matches and requires `IdentityCounts`.
   Use `:self_reference` for a percentage of the nonzero reference self score,
   `:none` to keep the raw value, or pass a custom callable.
 - `compute_reference_self_score`: compare the reference alignment with itself once
@@ -168,10 +168,11 @@ and the CSV paths `result.scores_path` and `result.summary_path`. Use
 # Custom functions
 
 `score_fn(reference_path, sample_path; logs_dir, label)` receives two aligned FASTA
-paths, an optional log directory and a label for the comparison. Return
-`IdentityCounts` for the default percentage calculation. For a numerical score,
-return a real number or a `RawScore` and choose a suitable normalizer. Use the
-`diagnostics` keyword of either constructor to attach your own data.
+paths, an optional log directory and a label for the comparison. It must return
+`IdentityCounts(matched, comparable)` or `RawScore(value)` for every comparison,
+including the reference self score. For `RawScore`, choose `:none`,
+`:self_reference` or a custom normalizer. Both constructors accept optional
+`diagnostics`.
 
 With `normalization=f`, Iduna calls `f(score; reference_score)` with the original
 score and the reference self score, or `nothing` when it was not requested.

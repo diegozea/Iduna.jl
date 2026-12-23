@@ -32,9 +32,6 @@
     for name in (:ScoreResult, :identity_counts, :score_diagnostics)
         @test !isdefined(Iduna.EPLI, name)
     end
-    for name in (:_identity_counts, :_score_diagnostics)
-        @test !Base.ispublic(Iduna.EPLI, name)
-    end
     for name in (:comparable_positions_normalization, :self_reference_normalization,
         :no_normalization, :_comparable_positions_normalization, :_self_reference_normalization)
         @test !Base.ispublic(Iduna.EPLI, name)

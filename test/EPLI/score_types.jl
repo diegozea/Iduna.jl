@@ -3,11 +3,10 @@
     # Fieldwise constructors would bypass the checks in the inner constructors.
     @test_throws MethodError E.IdentityCounts(3, 2, nothing)
     @test_throws MethodError E.IdentityCounts{Nothing}(3, 2, nothing)
-    @test_throws MethodError E.RawScore(NaN, nothing, nothing)
-    @test_throws MethodError E.RawScore{Nothing}(NaN, nothing, nothing)
-    for invalid in (missing, (3, 4), (; matched_positions = 3, comparable_positions = 4))
-        @test_throws TypeError E.RawScore(1; counts = invalid)
-    end
+    @test_throws MethodError E.RawScore(NaN, nothing)
+    @test_throws MethodError E.RawScore{Nothing}(NaN, nothing)
+    @test_throws MethodError E.RawScore(1; counts = E.IdentityCounts(3, 4))
+    @test_throws MethodError E.raw_score(1)
 
     limit = typemax(Int)
     counts = E.IdentityCounts(big(limit), UInt(limit))
@@ -22,18 +21,17 @@
     end
 
     diagnostics = TestDiagnostics(Inf, :extra)
-    score = E.RawScore(-0.0f0; counts, diagnostics)
-    @test score.counts === counts
+    score = E.RawScore(-0.0f0; diagnostics)
+    @test !hasproperty(score, :counts)
     @test score.diagnostics === diagnostics
     @test E.raw_score(score) === -0.0
-    @test_throws ArgumentError E.RawScore(Inf; counts, diagnostics)
+    @test_throws ArgumentError E.RawScore(Inf; diagnostics)
 end
 
 @testset "Scientific score invariants" begin
     E = Iduna.EPLI
     for invalid in (NaN, Inf, -Inf, big"1e1000")
         @test_throws ArgumentError E.RawScore(invalid)
-        @test_throws ArgumentError E.raw_score(invalid)
         @test_throws ArgumentError E._normalization_result(invalid)
         @test_throws ArgumentError E._normalization_result(1, invalid)
         @test_throws ArgumentError Iduna.EPLIScore(invalid)
@@ -57,7 +55,7 @@ end
         @test perfect.normalized_score === 100.0
         @test perfect.normalization_score === Float64(n)
     end
-    @test_throws ArgumentError E._comparable_positions_normalization(E.RawScore(1))
+    @test !applicable(E._comparable_positions_normalization, E.RawScore(1))
     zero = E._comparable_positions_normalization(E.IdentityCounts(0, 0))
     @test zero isa NamedTuple
     @test zero.normalized_score === 0.0
@@ -71,17 +69,17 @@ end
         @test result.normalization_score === denominator
     end
     @test E.raw_score(E.RawScore(-2)) === -2.0
-    for value in (0.69, -0.69, floatmax(Float64))
-        equal = E._self_reference_normalization(value; reference_score = value)
+    for value in (0.69, -0.69, floatmax(Float64), typemax(Int), floatmax(Float32), 3 // 4)
+        score = E.RawScore(value)
+        equal = E._self_reference_normalization(score; reference_score = score)
         @test equal.normalized_score === 100.0
-        @test equal.normalization_score === value
+        @test equal.normalization_score === Float64(value)
     end
     @test E._self_reference_normalization(E.RawScore(15);
         reference_score = E.RawScore(10)).normalized_score === 150.0
     @test E._self_reference_normalization(E.RawScore(15);
         reference_score = E.RawScore(-10)).normalized_score === -150.0
-    @test E.raw_score(3 // 4) === 0.75
-    @test E.RawScore(1).counts === nothing
+    @test E.raw_score(E.RawScore(3 // 4)) === 0.75
     diagnostics = Dict(:value => NaN)
     raw = E.RawScore(2; diagnostics)
     diagnostics[:value] = Inf
@@ -117,10 +115,8 @@ end
             @test all(row -> row.no_comparable_positions, E.CSV.File(result.scores_path))
             @test only(E.CSV.File(result.summary_path)).no_comparable_samples == 2
         end
-        # The evidence follows validated counts even for negative profile scores,
-        # and unavailable counts remain distinct from observed zero matches.
-        scores = [E.RawScore(-2; counts = E.IdentityCounts(0, 0)),
-            E.IdentityCounts(0, 4), E.RawScore(0)]
+        # Distinguish zero comparisons, zero matches and unavailable counts.
+        scores = [E.IdentityCounts(0, 0), E.IdentityCounts(0, 4), E.RawScore(-2)]
         score_fn = (args...; label, kwargs...) -> scores[parse(Int, last(split(label, '_')))]
         result = E.epli_score(input, joinpath(tmp, "mixed_counts"), copy_aligner;
             score_fn, normalization = :none,
@@ -128,7 +124,7 @@ end
         @test isequal([row.no_comparable_positions for row in result.rows], [
             true, false, missing])
         @test result.epli.value == 0
-        @test result.rows[1].normalized_score == -2
+        @test result.rows[3].normalized_score == -2
         @test result.no_comparable_samples == 1
         @test result.samples_without_identity_counts == 1
         @test only(E.CSV.File(result.summary_path)).samples_without_identity_counts == 1
