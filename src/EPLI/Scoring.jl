@@ -69,6 +69,19 @@ end
 # Alignment Sample Summaries
 # --------------------------
 
+function _score_median(components::AbstractVector{Float64})
+    if iseven(length(components)) &&
+       any(x -> 0 < abs(x) < 2 * floatmin(Float64), components)
+        # Halving tiny inputs can lose precision even when their median is normal.
+        return setprecision(BigFloat, 256) do
+            setrounding(BigFloat, RoundNearest) do
+                Float64(median(BigFloat.(components)), RoundNearest)
+            end
+        end
+    end
+    return median(components)
+end
+
 function _score_alignment_samples(reference_msa_fasta::AbstractString,
         sample_specs::AbstractVector;
         score_fn = hhsuite_identity_score,
@@ -109,7 +122,7 @@ function _score_alignment_samples(reference_msa_fasta::AbstractString,
         foreach(score_sample!, eachindex(sample_specs))
     end
 
-    epli = EPLIScore(median([row.epli_component for row in rows]))
+    epli = EPLIScore(_score_median([row.epli_component for row in rows]))
     if scores_path !== nothing
         mkpath(dirname(scores_path))
         CSV.write(scores_path, DataFrame(rows))
