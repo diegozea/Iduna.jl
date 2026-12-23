@@ -251,14 +251,20 @@ an error.
 
 ### Choose how each value enters the median
 
-If the value is already the one you want, pass `normalization=:none` to
-`epli_score`. For example, a probability of `0.8` enters the median as `0.8`.
+Use the `normalization` keyword of `epli_score` to choose a built-in option or
+supply your own function. If you already have the value you want, choose
+`:none`. Iduna uses the validated raw value directly and leaves the divisor
+empty in `scores.csv`. For example, a probability of `0.8` enters the median as
+`0.8`. For `IdentityCounts(3, 4)`, the raw value is the number of matches, `3.0`.
 
 | `normalization` | What enters the median | Example |
 | --- | --- | --- |
 | `:none` | The raw value | 12 stays 12 |
 | `:comparable_positions` (default) | Percentage of positions that matched | 3 matches out of 4 give 75 |
 | `:self_reference` | Percentage of the reference's own score | 15 relative to 10 gives 150 |
+
+For a built-in option, `result.normalization_function` and the corresponding
+column in `summary.csv` record the option name without the colon, such as `none`.
 
 Dividing one position count by another cancels the units. Dividing a score in
 bits by a position count gives bits per position. For other calculations, see
@@ -372,27 +378,26 @@ raw value or supply identity counts.
 
 ### Write a normalization function
 
-If a report uses fractions between 0 and 1, you can reuse Iduna's percentage
-calculation and divide by 100. This keeps the same rule for zero comparisons.
+Suppose your `score_fn` returns percentages and your report needs fractions.
+Use `raw_score` to read the percentage from a number or a `RawScore`.
 
 ```jldoctest
 using Iduna.EPLI
 
-function identity_fraction(score; reference_score = nothing)
-    percent = comparable_positions_normalization(score)
-    return percent.normalized_score / 100
+function as_fraction(score; reference_score = nothing)
+    return raw_score(score) / 100
 end
 
-identity_fraction(IdentityCounts(3, 4))
+(as_fraction(75), as_fraction(RawScore(75)))
 
 # output
 
-0.75
+(0.75, 0.75)
 ```
 
-Pass `normalization=identity_fraction` to `epli_score`. The number you return
+Pass `normalization=as_fraction` to `epli_score`. The number you return
 enters the median. To record a divisor as well, return a named tuple using the
-CSV field names, for example `(; normalized_score = 0.75, normalization_score = 4)`.
+CSV field names, for example `(; normalized_score = 0.75, normalization_score = 100)`.
 If you omit `normalization_score`, its cell is empty.
 
 Your function receives the original return value of `score_fn`. The keyword
@@ -400,10 +405,6 @@ Your function receives the original return value of `score_fn`. The keyword
 to have Iduna call `score_fn` once with the reference path twice and pass that
 result to your function. Iduna does this automatically for
 `normalization=:self_reference`.
-
-Existing calls with `normalization_fn` still work. For example,
-`normalization_fn=no_normalization` has the same effect as `normalization=:none`.
-Pass only one of the two keywords.
 
 ### Use your own Julia type
 
@@ -450,8 +451,5 @@ unavailable. A measured zero is stored as a number.
 Iduna.EPLI.epli_score
 Iduna.EPLI.hhsuite_identity_score
 Iduna.EPLI.hhsuite_profile_score
-Iduna.EPLI.comparable_positions_normalization
-Iduna.EPLI.self_reference_normalization
-Iduna.EPLI.no_normalization
 Iduna.EPLI.prographmsa_aligner
 ```
