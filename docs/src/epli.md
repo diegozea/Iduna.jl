@@ -46,17 +46,16 @@ A successful call to `epli_score` stores the median in `result.epli` as an
 value = epli_value(result)
 ```
 
-The same function works on a **seed**, a starting alignment that `iduna` keeps
-from a ThorAxe run for later expansion or validation. A seed can have no score.
-For example, setting `pid_sample_count=0` skips scoring. In that case `seed.epli`
-is `nothing` and `epli_value(seed)` raises `ArgumentError`. This lets you require a
-number for a calculation or [check for an absent score](@ref epli-seeds) when
-displaying results.
+You can also use `epli_value(seed)` to read the score of a **seed MSA**, a
+starting alignment that `iduna` keeps from ThorAxe. Set `pid_sample_count=0` in
+`iduna` to skip scoring. The seed MSA then has no score, so `seed.epli` is
+`nothing` and `epli_value(seed)` raises `ArgumentError`. When displaying results,
+you can [check for an absent score](@ref epli-seeds) first.
 
 ### Find the output files
 
-The example writes two tables directly in `workdir`. Use the paths on the result
-to open them.
+Running `epli_score` as in the [Quick Example](@ref) writes two tables and the
+full alignment under `workdir`. These fields give the location of each file.
 
 | Result field | File | Contents |
 | --- | --- | --- |
@@ -218,20 +217,14 @@ intentionally not exported.
 
 ## Alternative Scores
 
-By default, `hhsuite_identity_score` counts how many positions matched and how many
-could be compared. `comparable_positions_normalization` turns those counts into a
-percentage. Three matches out of four give a sample score of 75.
+By default, `hhsuite_identity_score` counts matches and **comparable positions**.
+A comparable position is a residue in the first reference sequence shown in the
+HHalign comparison. Iduna skips gaps and counts each distinct position once.
+A `|` at any occurrence of that position marks a match.
 
-```jldoctest
-using Iduna.EPLI
-
-counts = IdentityCounts(3, 4)
-(raw_score(counts), comparable_positions_normalization(counts).normalized_score)
-
-# output
-
-(3.0, 75.0)
-```
+The default `normalization=:comparable_positions` in `epli_score` gives the
+percentage of comparable positions that matched. For example, three matches
+out of four give a sample score of 75.
 
 ### Why a sample can have a score of zero
 
@@ -244,22 +237,35 @@ a sample where every position differed by looking at `result.scores_path`.
 | --- | --- | --- |
 | `IdentityCounts(0, 0)` | No positions could be compared | `true` |
 | `IdentityCounts(0, 4)` | Four positions were compared and none matched | `false` |
-| No counts supplied | The scoring function reported only a number | Empty (read as `missing`) |
+| No counts supplied | The number of positions is unknown | Empty (read as `missing`) |
+
+For example, `hhsuite_profile_score` reports a profile score without identity
+counts. A function that returns just a number, such as a saved probability,
+also leaves the count fields empty. In both cases, choose a normalization that
+does not require counts.
 
 The summary records how many samples had no positions to compare in
 `no_comparable_samples` and how many came without counts in
 `samples_without_identity_counts`. Incomplete or malformed HHsuite output raises
 an error.
 
-### Choose the units of the median
+### Choose how each value enters the median
 
-The default percentage calculation needs counts. If you already have a number
-in the units you want, choose `normalization_fn=no_normalization`. For example,
-a probability of `0.8` then enters the median as `0.8`. You can also use this
-option to keep a tool's original score units.
+If the value is already the one you want, pass `normalization=:none` to
+`epli_score`. For example, a probability of `0.8` enters the median as `0.8`.
 
-To express an HHalign profile score as a percentage of the reference alignment's
-own score, use the following settings.
+| `normalization` | What enters the median | Example |
+| --- | --- | --- |
+| `:none` | The raw value | 12 stays 12 |
+| `:comparable_positions` (default) | Percentage of positions that matched | 3 matches out of 4 give 75 |
+| `:self_reference` | Percentage of the reference's own score | 15 relative to 10 gives 150 |
+
+Dividing one position count by another cancels the units. Dividing a score in
+bits by a position count gives bits per position. For other calculations, see
+[Write a normalization function](@ref).
+
+For example, to express each HHalign profile score relative to the reference
+alignment's own score, use `:self_reference`.
 
 ```julia
 using Iduna
@@ -270,28 +276,33 @@ result = epli_score(
     "epli_work",
     Iduna.EPLI.prographmsa_aligner;
     score_fn = hhsuite_profile_score,
-    normalization_fn = self_reference_normalization,
+    normalization = :self_reference,
 )
 ```
 
 Iduna compares the full reference alignment with itself once. It divides each
-sample's raw score by that reference score and multiplies by 100. The divisor
-must be nonzero. Negative scores and percentages above 100 are allowed.
+sample's raw score by that nonzero reference score and multiplies by 100. A
+sample can exceed the reference score or have the opposite sign. With a reference
+score of 10, samples of 15 and −2 give 150% and −20%. Iduna keeps these values.
+Only the percentage of matched positions is guaranteed to fall between 0 and 100.
 
 ## Write a Custom Scoring Function
 
-Use `score_fn` to change what you measure and `normalization_fn` to choose how
-each measurement enters the median.
+Use `score_fn` to supply a value for each sample. Return a number to report the
+value directly, or `IdentityCounts(matched, comparable)` for the default percentage.
+The counts must be whole numbers with `0 ≤ matched ≤ comparable`.
 
-| What your function returns | What to use for `normalization_fn` |
-| --- | --- |
-| `IdentityCounts(matched, comparable)` | `comparable_positions_normalization` (the default) for a percentage |
-| A number such as `0.8` | `no_normalization` to keep its units |
-| A number to compare with the reference's own score | `self_reference_normalization` |
+```jldoctest
+using Iduna.EPLI
 
-`IdentityCounts` accepts whole numbers with `0 ≤ matched ≤ comparable`.
-`raw_score(counts)` returns the number of matches as a `Float64`. All scores and
-any supplied divisors must convert to finite `Float64` values.
+raw_score(IdentityCounts(3, 4))
+
+# output
+
+3.0
+```
+
+All scores and any supplied divisors must convert to finite `Float64` values.
 
 ### Example using saved probabilities
 
@@ -308,26 +319,30 @@ then the sample. It also passes two keywords, even if your function ignores them
 - `logs_dir` tells you where to write optional logs. For `epli_score`, this is
   `joinpath(workdir, "logs", "hhalign")`. Skip file output when it is `nothing`.
 
-This example uses one saved value so you can try the function without any files.
+Pass the saved values to a function that creates the callback. Each callback
+keeps its own lookup table. This example needs only one value and no files.
 
 ```jldoctest
-saved = Dict("sequence_subset_001" => 0.8)
-
-function saved_probability(reference_path, sample_path; logs_dir, label)
-    p = saved[label]
-    0 <= p <= 1 || throw(ArgumentError("Probability outside [0, 1] for $label"))
-    return p
+function probability_lookup(saved)
+    function saved_probability(reference_path, sample_path; logs_dir, label)
+        p = saved[label]
+        0 <= p <= 1 || throw(ArgumentError("Probability outside [0, 1] for $label"))
+        return p
+    end
+    return saved_probability
 end
 
-saved_probability("full.fasta", "sample.fasta";
-    logs_dir = nothing, label = "sequence_subset_001")
+let score_fn = probability_lookup(Dict("sequence_subset_001" => 0.8))
+    score_fn("full.fasta", "sample.fasta";
+        logs_dir = nothing, label = "sequence_subset_001")
+end
 
 # output
 
 0.8
 ```
 
-Pass `score_fn=saved_probability` and `normalization_fn=no_normalization` to
+Pass `score_fn=probability_lookup(saved_values)` and `normalization=:none` to
 `epli_score`. Use values for the same input and samples, with an entry for each
 label. If Iduna processes samples in parallel, keep the lookup table read-only.
 
@@ -340,8 +355,9 @@ information alongside a number, return a `RawScore`. For counts, use the same
 ```jldoctest
 using Iduna.EPLI
 
-score = RawScore(-2.0; diagnostics = (; e_value = 1e-6, run_id = "trial"))
-(raw_score(score), score.diagnostics.run_id)
+let score = RawScore(-2.0; diagnostics = (; e_value = 1e-6, run_id = "trial"))
+    (raw_score(score), score.diagnostics.run_id)
+end
 
 # output
 
@@ -374,7 +390,7 @@ identity_fraction(IdentityCounts(3, 4))
 0.75
 ```
 
-Pass `normalization_fn=identity_fraction` to `epli_score`. The number you return
+Pass `normalization=identity_fraction` to `epli_score`. The number you return
 enters the median. To record a divisor as well, return a named tuple using the
 CSV field names, for example `(; normalized_score = 0.75, normalization_score = 4)`.
 If you omit `normalization_score`, its cell is empty.
@@ -383,7 +399,11 @@ Your function receives the original return value of `score_fn`. The keyword
 `reference_score` is normally `nothing`. Set `compute_reference_self_score=true`
 to have Iduna call `score_fn` once with the reference path twice and pass that
 result to your function. Iduna does this automatically for
-`self_reference_normalization`.
+`normalization=:self_reference`.
+
+Existing calls with `normalization_fn` still work. For example,
+`normalization_fn=no_normalization` has the same effect as `normalization=:none`.
+Pass only one of the two keywords.
 
 ### Use your own Julia type
 
@@ -405,9 +425,9 @@ tables.
 
 The full `iduna` pipeline can choose among starting alignments that ThorAxe
 generated at different percent identity thresholds. With `pid_sample_count=0`,
-it keeps every eligible alignment and skips EPLI. If `pipeline_result` came
-from `iduna` or `load_result`, you can display the first seed's score like this
-when at least one seed is available.
+it keeps every eligible seed MSA and skips EPLI. If `pipeline_result` came from
+`iduna` or `load_result` and contains at least one seed MSA, you can display the
+score of the first one as follows.
 
 ```julia
 seed = first(pipeline_result.thoraxe_msa.seeds)
