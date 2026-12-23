@@ -5,16 +5,16 @@ function _hhsuite_residue_indices(seq::AbstractString, start::Integer, stop::Int
     start >= 1 ||
         throw(ArgumentError("HHsuite residue positions must start at 1 or later."))
     indices = Int[]
-    current = Int(start)
+    current = Int(start) - 1
     for residue in seq
         if residue in ('-', '.')
             push!(indices, 0)
         else
-            push!(indices, current)
             current += 1
+            push!(indices, current)
         end
     end
-    current - 1 == stop ||
+    0 <= stop == current ||
         throw(ArgumentError("HHsuite residue positions disagree with the aligned sequence."))
     return indices
 end
@@ -25,6 +25,7 @@ function _parse_hhsuite_sequence_row(line::AbstractString)
 
     start = parse(Int, m.captures[1])
     seq = m.captures[2]
+    isascii(seq) || throw(ArgumentError("HHsuite sequence columns must be ASCII."))
     stop = parse(Int, m.captures[3])
     # PrintHHR uses %4i for coordinates, but keeps the comparison row fixed when
     # a coordinate needs more digits. Its symbols still begin at the original column.
@@ -56,6 +57,18 @@ function _validated_hhsuite_sequence(lines, row_indices, label)
     return first_sequence
 end
 
+function _hhsuite_comparison(line, cols)
+    ncodeunits(line) >= last(cols) ||
+        throw(ArgumentError("HHsuite comparison row is malformed or truncated."))
+    # Check the whole line before slicing so a shifted symbol cannot be discarded.
+    for (col, symbol) in pairs(line)
+        symbol == ' ' && continue
+        col in cols && symbol in "|+.-=" ||
+            throw(ArgumentError("Invalid HHsuite comparison symbol at column $col."))
+    end
+    return line[cols]
+end
+
 function _append_hhsuite_block!(positions, codes, lines; summary_pending = false)
     query_rows = findall(line -> startswith(line, "Q "), lines)
     target_rows = findall(line -> startswith(line, "T "), lines)
@@ -69,18 +82,11 @@ function _append_hhsuite_block!(positions, codes, lines; summary_pending = false
     # Count positions from the first displayed query sequence, but read comparison
     # symbols after the last query row (which can be the consensus).
     comparison_index = last(query_rows) + 1
-    comparison_index < first(target_rows) ||
-        throw(ArgumentError("HHsuite alignment has no comparison row."))
+    comparison_index + 1 == first(target_rows) ||
+        throw(ArgumentError("HHsuite alignment requires exactly one comparison row."))
     length(query.indices) == length(target.indices) ||
         throw(ArgumentError("HHsuite query and target alignment widths differ."))
-    comparison_line = lines[comparison_index]
-    if !startswith(comparison_line, " ") || lastindex(comparison_line) < last(query.cols)
-        throw(ArgumentError("HHsuite comparison row is malformed or truncated."))
-    end
-    symbols = comparison_line[query.cols]
-    all(c -> c in " |+.-=", symbols) ||
-        throw(ArgumentError("HHsuite comparison row contains unrecognized symbols."))
-
+    symbols = _hhsuite_comparison(lines[comparison_index], query.cols)
     append!(positions, query.indices)
     append!(codes, symbols)
     return true
@@ -99,7 +105,7 @@ function _require_complete_hhsuite_hit(hit_recognized, summary_pending = false)
 end
 
 function _get_codes(output::AbstractString)
-    lines = split(output, '\n')
+    lines = split(output, r"\r?\n")
     start = findfirst(line -> startswith(line, "Probab=") || occursin(r"^No \d+$", line), lines)
     start === nothing && throw(ArgumentError("HHsuite output has no recognized alignment."))
     positions = Int[]

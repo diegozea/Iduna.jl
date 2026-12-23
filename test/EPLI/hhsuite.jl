@@ -5,6 +5,7 @@
     positions, codes = E._get_codes(block)
     @test E._identity_counts_from_codes(positions, codes) == E.IdentityCounts(2, 2)
     @test E._get_codes(replace(block, "Confidence\n" => "")) == (positions, codes)
+    @test E._get_codes(replace(block, "| |" => "| |  ")) == (positions, codes)
     @test E._hhsuite_residue_indices("A.~", 1, 2) == [1, 0, 2]
     @test E._hhsuite_residue_indices("--.", 1, 0) == [0, 0, 0]
     @test_throws ArgumentError E._hhsuite_residue_indices("A", 0, 0)
@@ -52,6 +53,12 @@
         replace(block, "          | |\n" => ""),
         replace(block, "ABC 3" => "AB 2"), replace(block, "          | |" => " |"),
         replace(block, "| |" => "???"), block * "Q query 3 AA 4\n",
+        replace(block, "| |" => " | |"),
+        replace(block, " | |" => "| | "),
+        replace(block, "| |" => "| |\n          | |"),
+        replace(block, "| |" => "||ñ"),
+        replace(block, "ABC" => "ABñ"),
+        replace(block, "1 ABC 3" => "$(typemax(Int)) ABC $(typemin(Int) + 1)"),
         replace(block, "Confidence\n" => "") * block,
         replace(block, "Q query 1 A-C 2" => "Q query 0 A-C 1"),
         replace(block, "T query 1 ABC 3" => "T query 0 ABC 2"),
@@ -125,8 +132,10 @@ end
     positions, codes = E._get_codes(output)
     @test positions == [1, 2, 3, 4, 1, 2]
     @test E._identity_counts_from_codes(positions, codes) == E.IdentityCounts(3, 4)
-    @test E._get_codes(replace(output, "Confidence            99\n" => "")) ==
-          (positions, codes)
+    plain = replace(output, "Confidence            99\n" => "")
+    @test E._get_codes(plain) == (positions, codes)
+    @test E._get_codes(replace(plain, "\n" => "\r\n")) == (positions, codes)
+    @test_throws ArgumentError E._get_codes(replace(output * "No 3\n", "\n" => "\r\n"))
     first_hit, second_hit = split(output, "No 2\n"; limit = 2)
     second_header = first(split(second_hit, "Q query"; limit = 2))
     for incomplete in (
