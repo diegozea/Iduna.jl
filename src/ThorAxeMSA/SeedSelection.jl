@@ -1,12 +1,6 @@
 # Seed Selection
 # --------------
 
-function _validate_candidate_sample_count(count)
-    count isa Real && isfinite(count) && isinteger(count) && count >= 0 ||
-        throw(ArgumentError("Candidate sample count must be a nonnegative integer."))
-    return nothing
-end
-
 function _sampling_disabled(row; default::Bool = false)
     mode = get(row, :selection_mode, missing)
     count = get(row, :pid_sample_count, missing)
@@ -17,13 +11,11 @@ function _sampling_disabled(row; default::Bool = false)
         return ismissing(mode) ? default : mode == "all_candidates"
     end
 
-    _validate_candidate_sample_count(count)
+    count isa Int && count >= 0 ||
+        throw(ArgumentError("Candidate sample count must be a nonnegative integer."))
     disabled = iszero(count)
-    if !ismissing(mode)
-        mode_disables_sampling = mode == "all_candidates"
-        if mode_disables_sampling != disabled
-            throw(ArgumentError("Candidate sampling mode and sample count disagree."))
-        end
+    if !ismissing(mode) && (mode == "all_candidates") != disabled
+        throw(ArgumentError("Candidate sampling mode and sample count disagree."))
     end
     return disabled
 end

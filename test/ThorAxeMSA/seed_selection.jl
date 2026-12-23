@@ -58,6 +58,13 @@ end
         path = joinpath(tmp, "candidates.csv")
         header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path,selection_mode,pid_sample_count,epli_reason\n"
         valid = "10,1,true,true,75,s10.sto,s10.fa,sampled_selection,2,\n"
+        # A single malformed cell must not be inferred as a valid number.
+        for token in ("false", "true", "1e-500", "2.5", "9223372036854775808")
+            write(path, header * "10,1,true,true,,s10.sto,s10.fa,,$token,\n")
+            @test_throws T.CSV.Error T._selected_candidate_seeds(path)
+        end
+        write(path, header * replace(valid, "10,1," => "true,1,"))
+        @test_throws T.CSV.Error T.select_best_seed(path)
         for bad in (
             "20,2,true,false,,s20.sto,s20.fa,sampled_selection,2,sampling_disabled\n",
             "20,2,true,false,,s20.sto,s20.fa,all_candidates,2,sampling_disabled\n",

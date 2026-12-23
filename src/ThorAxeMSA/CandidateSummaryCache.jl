@@ -1,7 +1,10 @@
 # Candidate Summary Cache
 # -----------------------
 
-const _CANDIDATE_SUMMARY_STRING_TYPES = Dict(
+const _CANDIDATE_SUMMARY_TYPES = Dict(
+    :pid => Float64,
+    # Inference can turn false or an underflowing float into a zero count.
+    :pid_sample_count => Int,
     :pid_thresholds_key => String,
     :effective_specieslist => String,
     :orthology => String,
@@ -21,7 +24,7 @@ const _CANDIDATE_SUMMARY_STRING_TYPES = Dict(
 )
 
 function _candidate_summary_file(path::AbstractString)
-    CSV.File(path; types = _CANDIDATE_SUMMARY_STRING_TYPES, validate = false)
+    CSV.File(path; types = _CANDIDATE_SUMMARY_TYPES, validate = false, strict = true)
 end
 
 function _candidate_summary_dataframe(path::AbstractString)

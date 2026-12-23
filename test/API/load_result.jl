@@ -333,14 +333,17 @@ end
         fixture = _write_load_result_fixture(tmp; expansion = false, validation = false)
         data = JSON.parse(read(fixture.result_json, String))
         record = only(data["thoraxe_msa"]["seeds"])
-        function load_seed(value)
+        function load_seed(value; pid = 10)
+            record["pid"] = pid
             record["epli"] = value
             Iduna.Utils.write_json(fixture.result_json, data)
             return only(Iduna.load_result(tmp).thoraxe_msa.seeds)
         end
         for invalid in (true, false, "1")
             @test_throws ArgumentError load_seed(invalid)
+            @test_throws ArgumentError load_seed(1; pid = invalid)
         end
+        @test_throws ArgumentError load_seed(1; pid = nothing)
         @test load_seed(nothing).epli === nothing
         for value in (0, 1, -2.5)
             @test Iduna.epli_value(load_seed(value)) === Float64(value)
