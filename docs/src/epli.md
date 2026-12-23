@@ -210,9 +210,17 @@ intentionally not exported.
 In `epli_score`, `score_fn` measures each sample and `normalization` sets the
 scale of the values used to calculate the median.
 
-By default, `hhsuite_identity_score` counts matches and **comparable positions**.
-These are distinct positions in the first reference sequence shown by HHalign.
-Iduna skips gaps and counts a position as a match if any occurrence has a `|`.
+By default, `hhsuite_identity_score` reads the
+[HHalign report (HHR)](https://github.com/soedinglab/hh-suite/wiki#hmm-hmm-pairwise-alignments).
+**Comparable positions** are distinct positions in the first reference sequence
+shown by HHalign. Iduna skips gaps and counts a position as a match if any
+comparison row marks it with `|`. This symbol describes agreement between
+profiles. The two displayed residues can differ.
+
+For alignment files, `Iduna.ResultsValidation.load_msa` uses MIToS to read
+[A3M](https://github.com/soedinglab/hh-suite/wiki#multiple-sequence-alignment-formats)
+and [Stockholm](https://sonnhammer.sbc.su.se/Stockholm.html).
+These files lack the HHR comparison row.
 
 ### Why a sample can have a score of zero
 
