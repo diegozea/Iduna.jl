@@ -5,6 +5,12 @@ function write_epli_test_input(dir; fasta = ">ref\nACDE\n>other\nACDF\n",
     return path
 end
 
+# Exercise the public callback API with a fixed seed and no external aligner.
+function run_score_test(input, workdir; sample_count = 1, kwargs...)
+    return Iduna.EPLI.epli_score(input, workdir, copy_aligner;
+        sample_count, sample_seed = 1, progress_enabled = false, kwargs...)
+end
+
 # Construct inside the callback so invalid values fail at the scoring boundary.
 constant_score_callback(value) = (args...; kwargs...) -> Iduna.EPLI.RawScore(value)
 

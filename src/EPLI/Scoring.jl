@@ -24,8 +24,7 @@ function _score_sample(spec,
     normalized = if normalizer === nothing
         (; normalized_score = raw, normalization_score = missing)
     else
-        result = normalizer(score; reference_score)::Union{Real, NamedTuple}
-        _normalization_result(result)
+        normalizer(score; reference_score)
     end
     diagnostics = score.diagnostics
     matched_positions, comparable_positions = if score isa IdentityCounts

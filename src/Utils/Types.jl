@@ -51,7 +51,7 @@ Base.@kwdef struct ResolvedTarget
 end
 
 """
-    SeedSelection
+    SeedSelection(; pid, epli, stockholm_path, summary_path, ...)
 
 A ThorAxe percent identity (PID) seed selected for later steps.
 
@@ -59,7 +59,7 @@ A ThorAxe percent identity (PID) seed selected for later steps.
 
 - `pid::Float64`: Percent identity threshold used to build this seed.
 - `epli::Union{Nothing,EPLIScore}`: a validated score, or `nothing` when unavailable.
-  The constructor also accepts finite real values and legacy `missing` input.
+  The constructor converts finite numbers to `EPLIScore` and `missing` to `nothing`.
 - `epli_reason::Union{Nothing,Symbol}`: optional absence metadata, one of
   `:sampling_disabled`, `:ineligible`, or `:not_recorded`. It must be `nothing`
   when a score is available. An unrecorded score is not assumed to be uncomputed.
@@ -95,13 +95,6 @@ struct SeedSelection
         return new(_finite_score(pid, "PID"), score, reason, stockholm_path,
             fasta_path, s_exon_blocks_tsv, summary_path, used_fallback_dir, workdir)
     end
-end
-
-# Preserve the positional constructor from before epli_reason was added.
-function SeedSelection(pid, epli, stockholm_path, fasta_path, s_exon_blocks_tsv,
-        summary_path, used_fallback_dir, workdir)
-    return SeedSelection(; pid, epli, stockholm_path, fasta_path, s_exon_blocks_tsv,
-        summary_path, used_fallback_dir, workdir)
 end
 
 """

@@ -40,63 +40,54 @@
     end
 end
 
-@testset "Positional SeedSelection compatibility" begin
-    fields = ("seed.sto", "seed.fa", "blocks.tsv", "summary.csv", true, "work")
-    for epli in (missing, 12.5)
-        seed = Iduna.SeedSelection(10.0, epli, fields...)
-        @test seed === Iduna.SeedSelection(; pid = 10.0, epli,
-            stockholm_path = "seed.sto", fasta_path = "seed.fa",
-            s_exon_blocks_tsv = "blocks.tsv", summary_path = "summary.csv",
-            used_fallback_dir = true, workdir = "work")
-    end
-    @test_throws ArgumentError Iduna.SeedSelection(10.0, Inf, fields...)
-end
+# Keep the original text of malformed fields and signed zeros.
+write_seed_csv(path, lines...) = write(path, join(lines, "\n") * "\n")
 
 @testset "Sampled selection requires scores" begin
     T = Iduna.ThorAxeMSA
     mktempdir() do tmp
         path = joinpath(tmp, "candidates.csv")
-        header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path,selection_mode,pid_sample_count,epli_reason\n"
-        valid = "10,1,true,true,75,s10.sto,s10.fa,sampled_selection,2,\n"
+        header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path," *
+                 "selection_mode,pid_sample_count,epli_reason"
+        valid = "10,1,true,true,75,s10.sto,s10.fa,sampled_selection,2,"
         # A single malformed cell must not be inferred as a valid number.
         for token in ("false", "true", "1e-500", "2.5", "9223372036854775808")
-            write(path, header * "10,1,true,true,,s10.sto,s10.fa,,$token,\n")
+            write_seed_csv(path, header, "10,1,true,true,,s10.sto,s10.fa,,$token,")
             @test_throws T.CSV.Error T._selected_candidate_seeds(path)
         end
-        write(path, header * replace(valid, "10,1," => "true,1,"))
+        write_seed_csv(path, header, replace(valid, "10,1," => "true,1,"))
         @test_throws T.CSV.Error T.select_best_seed(path)
-        for bad in (
-            "20,2,true,false,,s20.sto,s20.fa,sampled_selection,2,sampling_disabled\n",
-            "20,2,true,false,,s20.sto,s20.fa,all_candidates,2,sampling_disabled\n",
-            "20,2,true,false,1,s20.sto,s20.fa,unknown,2,\n",
-            "20,2,true,false,1,s20.sto,s20.fa,sampled_selection,-1,\n",
-            "20,2,true,false,invalid,s20.sto,s20.fa,sampled_selection,2,\n",
-            "20,2,true,false,1,s20.sto,s20.fa,sampled_selection,2,sampling_disabled\n",
-            "20,2,true,false,,s20.sto,s20.fa,all_candidates,0,ineligible\n")
-            write(path, header * valid * bad)
+        for (value, mode, count, reason) in (
+            ("", "sampled_selection", 2, "sampling_disabled"),
+            ("", "all_candidates", 2, "sampling_disabled"),
+            ("1", "unknown", 2, ""),
+            ("1", "sampled_selection", -1, ""),
+            ("invalid", "sampled_selection", 2, ""),
+            ("1", "sampled_selection", 2, "sampling_disabled"),
+            ("", "all_candidates", 0, "ineligible"))
+            bad = "20,2,true,false,$value,s20.sto,s20.fa,$mode,$count,$reason"
+            write_seed_csv(path, header, valid, bad)
             @test_throws ArgumentError T.select_best_seed(path)
             @test_throws ArgumentError T._selected_candidate_seeds(path)
         end
         # Absence reasons are optional when sampling metadata establishes absence.
         for reason in ("sampling_disabled", "")
-            write(path, header *
-                        "10,1,true,true,,s10.sto,s10.fa,all_candidates,0,$reason\n")
+            write_seed_csv(path, header, "10,1,true,true,,s10.sto,s10.fa,all_candidates,0,$reason")
             absent = only(T._selected_candidate_seeds(path))
             @test absent.epli === nothing
             @test absent.epli_reason === :sampling_disabled
             @test_throws ArgumentError T.select_best_seed(path)
         end
-        write(path, header * replace(valid, "true,true" => "false,true"))
+        write_seed_csv(path, header, replace(valid, "true,true" => "false,true"))
         @test_throws ArgumentError T._selected_candidate_seeds(path)
-        write(path, header * replace(valid, "true,true" => "true,false"))
+        write_seed_csv(path, header, replace(valid, "true,true" => "true,false"))
         @test isempty(T._selected_candidate_seeds(path))
 
         # Filtering and ordering must keep each parsed score attached to its PID.
-        write(path,
-            header *
-            "30,3,true,false,-2,s30.sto,s30.fa,sampled_selection,2,\n" * valid *
-            "20,2,false,false,NaN,s20.sto,s20.fa,sampled_selection,2,\n" *
-            "40,4,true,true,150,s40.sto,s40.fa,sampled_selection,2,\n")
+        write_seed_csv(path, header,
+            "30,3,true,false,-2,s30.sto,s30.fa,sampled_selection,2,", valid,
+            "20,2,false,false,NaN,s20.sto,s20.fa,sampled_selection,2,",
+            "40,4,true,true,150,s40.sto,s40.fa,sampled_selection,2,")
         best = T.select_best_seed(path)
         @test (best.pid, best.epli.value) == (40, 150)
         @test [(s.pid, s.epli.value) for s in T._selected_candidate_seeds(path)] ==
@@ -104,23 +95,21 @@ end
         @test [(s.pid, s.epli.value) for s in T._eligible_candidate_seeds(path)] ==
               [(10, 75), (30, -2), (40, 150)]
         # Without eligibility metadata, every candidate must be valid before cache reuse.
-        write(path,
-            "pid,selected,epli,stockholm_path,fasta_path\n" *
-            "10,true,75,s10.sto,s10.fa\n20,false,NaN,s20.sto,s20.fa\n")
+        write_seed_csv(path, "pid,selected,epli,stockholm_path,fasta_path",
+            "10,true,75,s10.sto,s10.fa", "20,false,NaN,s20.sto,s20.fa")
         @test_throws ArgumentError T._selected_candidate_seeds(path)
         # Zero remains eligible; ties still use MSA size and then PID order.
-        write(path,
-            "pid,pid_order,eligible,epli,n_sequences_msa0,stockholm_path,fasta_path\n" *
-            "10,2,true,0,2,s10.sto,s10.fa\n20,1,true,0,3,s20.sto,s20.fa\n")
+        size_header = "pid,pid_order,eligible,epli,n_sequences_msa0,stockholm_path,fasta_path"
+        write_seed_csv(path, size_header, "10,2,true,0,2,s10.sto,s10.fa",
+            "20,1,true,0,3,s20.sto,s20.fa")
         @test T.select_best_seed(path).pid == 20
         # Signed zeros are the same scientific score. Both MSA size and PID order
         # must break their ties, while the selected seed retains its original sign.
         for (first_score, second_score) in (("-0.0", "0.0"), ("0.0", "-0.0"))
             for (first_size, second_size) in ((5, 2), (3, 3))
-                write(path,
-                    "pid,pid_order,eligible,epli,n_sequences_msa0,stockholm_path,fasta_path\n" *
-                    "10,1,true,$first_score,$first_size,s10.sto,s10.fa\n" *
-                    "20,2,true,$second_score,$second_size,s20.sto,s20.fa\n")
+                write_seed_csv(path, size_header,
+                    "10,1,true,$first_score,$first_size,s10.sto,s10.fa",
+                    "20,2,true,$second_score,$second_size,s20.sto,s20.fa")
                 best = T.select_best_seed(path)
                 @test best.pid == 10
                 @test best.epli.value === parse(Float64, first_score)
@@ -128,10 +117,9 @@ end
         end
         # Rank the validated Float64 values. These integer inputs become the same
         # score, so the larger MSA must win the tie.
-        write(path,
-            "pid,pid_order,eligible,epli,n_sequences_msa0,stockholm_path,fasta_path\n" *
-            "10,2,true,9007199254740992,5,s10.sto,s10.fa\n" *
-            "20,1,true,9007199254740993,2,s20.sto,s20.fa\n")
+        write_seed_csv(path, size_header,
+            "10,2,true,9007199254740992,5,s10.sto,s10.fa",
+            "20,1,true,9007199254740993,2,s20.sto,s20.fa")
         best = T.select_best_seed(path)
         @test best.pid == 10
         @test best.epli.value == 9007199254740992.0
@@ -141,84 +129,64 @@ end
     end
 end
 
-@testset "Only eligible CSV scores affect selection" begin
+@testset "Candidate CSV values and missing fields" begin
     T = Iduna.ThorAxeMSA
+    readers = (T.select_best_seed, T._selected_candidate_seeds, T._eligible_candidate_seeds)
     mktempdir() do tmp
-        path = joinpath(tmp, "candidates.csv")
-        header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path\n"
-        valid = "10,1,true,true,7.5e1,s10.sto,s10.fa\n"
+        path = joinpath(tmp, "candidate_summary.csv")
+        header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path"
+        valid = "10,1,true,true,7.5e1,s10.sto,s10.fa"
+        # Only eligible rows need a valid numeric field.
         for token in ("NA", "invalid", "false")
-            write(path, header * valid * "20,2,false,false,$token,s20.sto,s20.fa\n")
+            write_seed_csv(path, header, valid, "20,2,false,false,$token,s20.sto,s20.fa")
             @test Iduna.epli_value(T.select_best_seed(path)) === 75.0
             @test Iduna.epli_value(only(T._selected_candidate_seeds(path))) === 75.0
             @test Iduna.epli_value(only(T._eligible_candidate_seeds(path))) === 75.0
 
-            write(path, header * valid * "20,2,true,false,$token,s20.sto,s20.fa\n")
-            for select in (T.select_best_seed, T._selected_candidate_seeds,
-                T._eligible_candidate_seeds)
-                @test_throws "PID 20" select(path)
+            write_seed_csv(path, header, valid, "20,2,true,false,$token,s20.sto,s20.fa")
+            for reader in readers
+                @test_throws "PID 20" reader(path)
             end
         end
         # CSV booleans must not become numbers when every cell looks boolean.
-        write(path, header * "10,1,true,true,true,s10.sto,s10.fa\n")
+        write_seed_csv(path, header, "10,1,true,true,true,s10.sto,s10.fa")
         @test_throws ArgumentError T.select_best_seed(path)
-    end
-end
 
-@testset "Finite seed-selection scores" begin
-    mktempdir() do tmp
-        summary = joinpath(tmp, "candidate_summary.csv")
-        header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path\n"
         for value in ("NaN", "Inf", "-Inf", "1e1000")
-            write(summary,
-                header *
-                "10,1,true,false,90,pid10.sto,pid10.fa\n" *
-                "20,2,true,true,$(value),pid20.sto,pid20.fa\n")
-            @test_throws ArgumentError Iduna.ThorAxeMSA.select_best_seed(summary)
-            @test_throws ArgumentError Iduna.ThorAxeMSA._selected_candidate_seeds(summary)
-            @test_throws ArgumentError Iduna.ThorAxeMSA._eligible_candidate_seeds(summary)
+            write_seed_csv(path, header, "10,1,true,false,90,pid10.sto,pid10.fa",
+                "20,2,true,true,$value,pid20.sto,pid20.fa")
+            for reader in readers
+                @test_throws ArgumentError reader(path)
+            end
         end
-        write(summary,
-            header *
-            "10,1,true,true,90,pid10.sto,pid10.fa\n" *
-            "20,2,true,false,NaN,pid20.sto,pid20.fa\n")
-        @test_throws ArgumentError Iduna.ThorAxeMSA._selected_candidate_seeds(summary)
+        for (value, reader) in (
+            ("NaN", T._selected_candidate_seeds), ("-Inf", T.select_best_seed))
+            write_seed_csv(path, header, "10,1,true,true,90,pid10.sto,pid10.fa",
+                "20,2,true,false,$value,pid20.sto,pid20.fa")
+            @test_throws ArgumentError reader(path)
+        end
 
-        write(summary,
-            header *
-            "10,1,true,true,90,pid10.sto,pid10.fa\n" *
-            "20,2,true,false,-Inf,pid20.sto,pid20.fa\n")
-        @test_throws ArgumentError Iduna.ThorAxeMSA.select_best_seed(summary)
+        # Older summaries can lack eligibility or score columns.
+        write_seed_csv(path, "pid,pid_order,selected,epli,stockholm_path,fasta_path",
+            "10,1,true,NaN,pid10.sto,pid10.fa")
+        @test_throws ArgumentError T._selected_candidate_seeds(path)
+        write_seed_csv(path, "pid,pid_order,eligible,selected,stockholm_path,fasta_path",
+            "10,1,true,true,pid10.sto,pid10.fa")
+        @test isnothing(only(T._eligible_candidate_seeds(path)).epli)
+        @test_throws ArgumentError T._selected_candidate_seeds(path)
 
-        write(summary,
-            "pid,pid_order,selected,epli,stockholm_path,fasta_path\n" *
-            "10,1,true,NaN,pid10.sto,pid10.fa\n")
-        @test_throws ArgumentError Iduna.ThorAxeMSA._selected_candidate_seeds(summary)
+        write_seed_csv(path, header * ",selection_mode,pid_sample_count",
+            "10,1,true,true,,pid10.sto,pid10.fa,all_candidates,0",
+            "20,2,true,true,,pid20.sto,pid20.fa,all_candidates,0")
+        for reader in (T._eligible_candidate_seeds, T._selected_candidate_seeds)
+            @test all(seed -> isnothing(seed.epli), reader(path))
+        end
 
-        write(summary,
-            "pid,pid_order,eligible,selected,stockholm_path,fasta_path\n" *
-            "10,1,true,true,pid10.sto,pid10.fa\n")
-        @test isnothing(only(Iduna.ThorAxeMSA._eligible_candidate_seeds(summary)).epli)
-        @test_throws ArgumentError Iduna.ThorAxeMSA._selected_candidate_seeds(summary)
-
-        write(summary,
-            chomp(header) * ",selection_mode,pid_sample_count\n" *
-            "10,1,true,true,,pid10.sto,pid10.fa,all_candidates,0\n" *
-            "20,2,true,true,,pid20.sto,pid20.fa,all_candidates,0\n")
-        @test all(isnothing(seed.epli)
-        for seed in Iduna.ThorAxeMSA._eligible_candidate_seeds(summary))
-        @test all(isnothing(seed.epli)
-        for seed in Iduna.ThorAxeMSA._selected_candidate_seeds(summary))
-
-        write(summary,
-            header *
-            "10,1,true,false,-2,pid10.sto,pid10.fa\n" *
-            "20,2,true,true,150,pid20.sto,pid20.fa\n" *
-            "30,3,false,false,NaN,pid30.sto,pid30.fa\n")
-        @test Iduna.ThorAxeMSA.select_best_seed(summary).epli.value == 150.0
-        @test only(Iduna.ThorAxeMSA._selected_candidate_seeds(summary)).epli.value == 150.0
-        @test [seed.epli.value
-               for seed in Iduna.ThorAxeMSA._eligible_candidate_seeds(summary)] ==
+        write_seed_csv(path, header, "10,1,true,false,-2,pid10.sto,pid10.fa",
+            "20,2,true,true,150,pid20.sto,pid20.fa", "30,3,false,false,NaN,pid30.sto,pid30.fa")
+        @test T.select_best_seed(path).epli.value == 150.0
+        @test only(T._selected_candidate_seeds(path)).epli.value == 150.0
+        @test [seed.epli.value for seed in T._eligible_candidate_seeds(path)] ==
               [-2.0, 150.0]
     end
 end

@@ -92,9 +92,9 @@ end
     E = Iduna.EPLI
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
-        result = E.epli_score(input, joinpath(tmp, "typed"), copy_aligner;
+        result = run_score_test(input, joinpath(tmp, "typed");
             score_fn = TypedTestScore(), normalization = TypedTestNormalizer(),
-            compute_reference_self_score = true, sample_count = 2, progress_enabled = false)
+            compute_reference_self_score = true, sample_count = 2)
         @test result.epli isa Iduna.EPLIScore
         @test result.epli.value == -20
         @test E.raw_score(result.reference_score) == 10
@@ -106,9 +106,8 @@ end
             score_fn = (args...; label, kwargs...) -> label == "reference_self" ?
                                                       E.IdentityCounts(2, 2) :
                                                       E.IdentityCounts(0, 0)
-            result = E.epli_score(
-                input, joinpath(tmp, string(normalization)), copy_aligner;
-                score_fn, normalization, sample_count = 2, progress_enabled = false)
+            result = run_score_test(input, joinpath(tmp, string(normalization));
+                score_fn, normalization, sample_count = 2)
             @test result.epli.value === 0.0
             @test result.no_comparable_samples == 2
             @test result.samples_without_identity_counts == 0
@@ -118,9 +117,8 @@ end
         # Distinguish zero comparisons, zero matches and unavailable counts.
         scores = [E.IdentityCounts(0, 0), E.IdentityCounts(0, 4), E.RawScore(-2)]
         score_fn = (args...; label, kwargs...) -> scores[parse(Int, last(split(label, '_')))]
-        result = E.epli_score(input, joinpath(tmp, "mixed_counts"), copy_aligner;
-            score_fn, normalization = :none,
-            sample_count = 3, progress_enabled = false)
+        result = run_score_test(input, joinpath(tmp, "mixed_counts");
+            score_fn, normalization = :none, sample_count = 3)
         @test isequal([row.no_comparable_positions for row in result.rows], [
             true, false, missing])
         @test result.epli.value == 0

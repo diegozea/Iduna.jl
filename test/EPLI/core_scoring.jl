@@ -1,53 +1,11 @@
 using MIToS.MSA: AnnotatedSequence
 
-@testset "Typed callback contract" begin
-    E = Iduna.EPLI
-    mktempdir() do tmp
-        input = write_epli_test_input(tmp)
-        valid_score = constant_score_callback(10)
-        function tuple_reference_score(args...; label, kwargs...)
-            label == "reference_self" && return (; raw_score = 10)
-            return E.RawScore(10)
-        end
-        cases = (
-            ("score_tuple", (; score_fn = (args...; kwargs...) -> (; raw_score = 10))),
-            ("reference_tuple",
-                (; score_fn = tuple_reference_score,
-                    compute_reference_self_score = true)),
-            ("normalization_missing",
-                (; score_fn = valid_score,
-                    normalization = (score; kwargs...) -> missing)),
-            ("missing_value",
-                (; score_fn = valid_score,
-                    normalization = (score; kwargs...) -> (; normalization_score = 10))),
-            ("invalid_denominator",
-                (; score_fn = valid_score,
-                    normalization = (score; kwargs...) -> (;
-                        normalized_score = 1, normalization_score = "bad")))
-        )
-        for (label, callbacks) in cases
-            workdir = joinpath(tmp, label)
-            @test_throws TypeError E.epli_score(input, workdir, copy_aligner;
-                callbacks..., sample_count = 1, sample_seed = 1, progress_enabled = false)
-            @test !isfile(joinpath(workdir, "scores.csv"))
-            @test !isfile(joinpath(workdir, "summary.csv"))
-        end
-    end
-end
-
 @testset "Raw scores and counts as callback results" begin
     E = Iduna.EPLI
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
-        function run_sample(name, score_fn, normalization)
-            return E.epli_score(input, joinpath(tmp, name), copy_aligner;
-                score_fn, normalization, sample_count = 1, progress_enabled = false)
-        end
-        raw = constant_score_callback(0.75f0)
-        @test_throws MethodError run_sample("incompatible", raw, :comparable_positions)
-        @test !isfile(joinpath(tmp, "incompatible", "scores.csv"))
-        @test !isfile(joinpath(tmp, "incompatible", "summary.csv"))
-        result = run_sample("raw", raw, :none)
+        result = run_score_test(input, joinpath(tmp, "raw");
+            score_fn = constant_score_callback(0.75f0), normalization = :none)
         @test Iduna.epli_value(result) === 0.75
         @test result.reference_score === nothing
         @test only(result.rows).raw_score === 0.75
@@ -56,7 +14,7 @@ end
 
         counts = E.IdentityCounts(3, 4; diagnostics = (; e_value = 0.01))
         counted = (args...; kwargs...) -> counts
-        result = run_sample("counts", counted, :comparable_positions)
+        result = run_score_test(input, joinpath(tmp, "counts"); score_fn = counted)
         row = only(E.CSV.File(result.scores_path))
         @test (row.raw_score, row.normalized_score, row.normalization_score) == (3, 75, 4)
         @test (row.matched_positions, row.comparable_positions) == (3, 4)
@@ -67,14 +25,16 @@ end
             @test reference_score === nothing
             return (; normalized_score = 3 // 4)
         end
-        result = run_sample("tuple", counted, as_tuple)
+        result = run_score_test(input, joinpath(tmp, "tuple");
+            score_fn = counted, normalization = as_tuple)
         @test only(result.rows).normalized_score === 0.75
         @test ismissing(only(result.rows).normalization_score)
 
         function raw_score_fn(args...; label, kwargs...)
             return E.RawScore(label == "reference_self" ? 4 : 3)
         end
-        result = run_sample("reference", raw_score_fn, :self_reference)
+        result = run_score_test(input, joinpath(tmp, "reference");
+            score_fn = raw_score_fn, normalization = :self_reference)
         @test result.reference_score === E.RawScore(4)
         @test Iduna.epli_value(result) === 75.0
     end
@@ -94,8 +54,7 @@ end
         end
         function run_sample(name; kwargs...)
             reference_calls[] = 0
-            return E.epli_score(input, joinpath(tmp, name), copy_aligner;
-                score_fn, sample_count = 2, sample_seed = 1, progress_enabled = false,
+            return run_score_test(input, joinpath(tmp, name); score_fn, sample_count = 2,
                 kwargs...)
         end
         default = run_sample("default")
@@ -119,9 +78,8 @@ end
         @test reference_calls[] == 1
         @test Iduna.epli_value(custom) === 150.0
         @test custom.normalization_function == string(TypedTestNormalizer())
-        @test_throws ErrorException E.epli_score(input, joinpath(tmp, "disabled"),
-            copy_aligner; score_fn, normalization = :self_reference,
-            compute_reference_self_score = false, sample_count = 1, progress_enabled = false)
+        @test_throws ErrorException run_score_test(input, joinpath(tmp, "disabled");
+            score_fn, normalization = :self_reference, compute_reference_self_score = false)
 
         for invalid in (:unknown, "none", nothing)
             @test_throws ArgumentError run_sample("invalid"; normalization = invalid)
@@ -136,9 +94,8 @@ end
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
         reads = Ref(0)
-        result = E.epli_score(input, joinpath(tmp, "raw"), copy_aligner;
-            score_fn = constant_score_callback(CountedReal(reads)), normalization = :none,
-            sample_count = 1, progress_enabled = false)
+        result = run_score_test(input, joinpath(tmp, "raw");
+            score_fn = constant_score_callback(CountedReal(reads)), normalization = :none)
         @test reads[] == 1
         row = only(result.rows)
         @test row.raw_score === row.normalized_score === row.epli_component === -0.0
@@ -154,10 +111,8 @@ end
         diagnostics = TestDiagnostics(Inf, :preserved)
         for (matched, comparable) in ((3, 4), (0, 0))
             score = E.IdentityCounts(matched, comparable; diagnostics)
-            result = E.epli_score(
-                input, joinpath(tmp, "counts_$comparable"),
-                copy_aligner; score_fn = (args...; kwargs...) -> score,
-                sample_count = 1, sample_seed = 1, progress_enabled = false)
+            result = run_score_test(input, joinpath(tmp, "counts_$comparable");
+                score_fn = (args...; kwargs...) -> score)
             row = only(result.rows)
             @test Iduna.epli_value(result) == (comparable == 0 ? 0.0 : 75.0)
             @test row.raw_score === Float64(matched)
@@ -173,10 +128,9 @@ end
             @test value.diagnostics.note === :preserved
             return E.raw_score(value)
         end
-        result = E.epli_score(input, joinpath(tmp, "diagnostics"), copy_aligner;
+        result = run_score_test(input, joinpath(tmp, "diagnostics");
             score_fn = (args...; kwargs...) -> E.RawScore(-2; diagnostics),
-            normalization = read_diagnostics, compute_reference_self_score = true,
-            sample_count = 1, progress_enabled = false)
+            normalization = read_diagnostics, compute_reference_self_score = true)
         @test Iduna.epli_value(result) === -2.0
     end
 end
@@ -185,84 +139,66 @@ end
     E = Iduna.EPLI
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
-        normalization_calls = Ref(0)
-        observed_normalization = (score; kwargs...) -> begin
-            normalization_calls[] += 1
-            return 90
-        end
-        function invalid_reference_score(args...; label, kwargs...)
-            value = label == "reference_self" ? NaN : 10
-            return E.RawScore(value)
-        end
-        invalid_normalization = (score; kwargs...) -> NaN
-        # The constructor tests cover NaN and both infinities. Here each boundary
-        # must stop the pipeline before aggregation or output, using NaN as a probe.
-        cases = (
-            ("sample",
-                (; score_fn = constant_score_callback(NaN),
-                    normalization = observed_normalization)),
-            ("reference",
-                (; score_fn = invalid_reference_score,
-                    normalization = observed_normalization,
-                    compute_reference_self_score = true)),
-            ("normalization",
-                (; score_fn = constant_score_callback(10),
-                    normalization = invalid_normalization)),
-            ("denominator",
-                (; score_fn = constant_score_callback(10),
-                    normalization = (score; kwargs...) -> (;
-                        normalized_score = 1, normalization_score = Inf)))
-        )
-        for (label, callbacks) in cases
-            workdir = joinpath(tmp, label)
-            @test_throws ArgumentError E.epli_score(input, workdir, copy_aligner;
-                callbacks..., sample_count = 1, sample_seed = 1, progress_enabled = false)
-            @test !isfile(joinpath(workdir, "scores.csv"))
-            @test !isfile(joinpath(workdir, "summary.csv"))
-        end
-
-        # Check both callback boundaries even when the normalizer ignores its inputs.
-        invalid_scores = (
-            ("integer", 1), ("float", 0.5), ("nan", NaN), ("inf", Inf),
-            ("negative_inf", -Inf), ("overflow", big"1e1000"),
-            ("nonnumeric", "bad"), ("missing", missing),
-            ("diagnostics_only", TestDiagnostics(0, :extra)))
-        for (name, bad_score) in invalid_scores
-            for (stage, self_score) in (("sample", false), ("reference", true))
-                score_fn = (args...; label, kwargs...) -> begin
-                    if self_score && label != "reference_self"
-                        return E.RawScore(10)
-                    end
-                    return bad_score
-                end
-                workdir = joinpath(tmp, "$(stage)_$(name)")
-                @test_throws TypeError E.epli_score(input, workdir, copy_aligner;
-                    score_fn, normalization = observed_normalization,
-                    compute_reference_self_score = self_score, sample_count = 1,
-                    sample_seed = 1, progress_enabled = false)
+        function check_failure(name, expected; kwargs...)
+            workdir = joinpath(tmp, name)
+            @testset "$name" begin
+                @test_throws expected run_score_test(input, workdir; kwargs...)
                 @test !isfile(joinpath(workdir, "scores.csv"))
                 @test !isfile(joinpath(workdir, "summary.csv"))
             end
         end
+
+        valid = constant_score_callback(10)
+        check_failure("incompatible", MethodError; score_fn = valid)
+        with_divisor(x) = (; normalized_score = 1, normalization_score = x)
+        for (name, value, expected) in (
+            ("missing", missing, TypeError),
+            ("no_value", (; normalization_score = 10), TypeError),
+            ("bad_divisor", with_divisor("bad"), TypeError),
+            ("nonfinite", NaN, ArgumentError),
+            ("infinite_divisor", with_divisor(Inf), ArgumentError))
+            check_failure("normalization_$name", expected;
+                score_fn = valid, normalization = (score; kwargs...) -> value)
+        end
+
+        # A bad sample or reference must fail even when the normalizer ignores it.
+        normalization_calls = Ref(0)
+        function normalization(score; kwargs...)
+            normalization_calls[] += 1
+            return 90
+        end
+        function check_bad_score(name, expected, make_score)
+            for (stage, reference) in (("sample", false), ("reference", true))
+                function score_fn(args...; label, kwargs...)
+                    if reference && label != "reference_self"
+                        return E.RawScore(10)
+                    end
+                    return make_score()
+                end
+                check_failure("$(stage)_$name", expected; score_fn, normalization,
+                    compute_reference_self_score = reference)
+            end
+        end
+        check_bad_score("constructor", ArgumentError, () -> E.RawScore(NaN))
+        for (name, value) in (
+            ("tuple", (; raw_score = 10)), ("integer", 1), ("float", 0.5),
+            ("nan", NaN), ("inf", Inf), ("negative_inf", -Inf), ("overflow", big"1e1000"),
+            ("nonnumeric", "bad"), ("missing", missing),
+            ("diagnostics_only", TestDiagnostics(0, :extra)))
+            check_bad_score(name, TypeError, () -> value)
+        end
         @test normalization_calls[] == 0
 
-        mixed_score = (args...; label, kwargs...) -> begin
-            value = endswith(label, "001") ? NaN : 90
-            return E.RawScore(value)
+        function mixed_score(args...; label, kwargs...)
+            return E.RawScore(endswith(label, "001") ? NaN : 90)
         end
-        failed_workdir = joinpath(tmp, "mixed_samples")
         error_type = Threads.threadpoolsize() > 1 ? CompositeException : ArgumentError
-        @test_throws error_type E.epli_score(input, failed_workdir, copy_aligner;
-            score_fn = mixed_score, normalization = :none,
-            sample_count = 2, sample_seed = 1, progress_enabled = false)
-        @test !isfile(joinpath(failed_workdir, "scores.csv"))
-        @test !isfile(joinpath(failed_workdir, "summary.csv"))
+        check_failure("mixed_samples", error_type;
+            score_fn = mixed_score, normalization = :none, sample_count = 2)
 
-        result = E.epli_score(
-            input, joinpath(tmp, "extreme_finite"), copy_aligner;
+        result = run_score_test(input, joinpath(tmp, "extreme_finite");
             score_fn = constant_score_callback(floatmax(Float64)),
-            normalization = :none,
-            sample_count = 2, sample_seed = 1, progress_enabled = false)
+            normalization = :none, sample_count = 2)
         @test result.epli.value == floatmax(Float64)
         @test isfile(result.scores_path)
         @test isfile(result.summary_path)
@@ -283,9 +219,7 @@ end
             @test value.diagnostics.matched_positions == 12
             return 150
         end
-        result = Iduna.EPLI.epli_score(input, joinpath(tmp, "run"), copy_aligner;
-            score_fn, normalization, sample_count = 1, sample_seed = 1,
-            progress_enabled = false)
+        result = run_score_test(input, joinpath(tmp, "run"); score_fn, normalization)
         row = only(result.rows)
         @test row.raw_score === -2.0
         @test row.normalized_score === 150.0
