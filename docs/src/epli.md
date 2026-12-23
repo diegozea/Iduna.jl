@@ -294,21 +294,31 @@ Only the percentage of matched positions is guaranteed to fall between 0 and 100
 
 ## Write a Custom Scoring Function
 
-Use `score_fn` to supply a value for each sample. Return a number to report the
-value directly, or `IdentityCounts(matched, comparable)` for the default percentage.
-The counts must be whole numbers with `0 ≤ matched ≤ comparable`.
+Your `score_fn` can return a real number, an `IdentityCounts` or a `RawScore`.
+Use `raw_score` to read the value before normalization from any of the three.
 
 ```jldoctest
 using Iduna.EPLI
 
-raw_score(IdentityCounts(3, 4))
+let counts = IdentityCounts(3, 4)
+    score = RawScore(12; counts)
+    (raw_score(0.8), raw_score(counts), raw_score(score))
+end
 
 # output
 
-3.0
+(0.8, 3.0, 12.0)
 ```
 
-All scores and any supplied divisors must convert to finite `Float64` values.
+`IdentityCounts` checks that both counts are whole numbers that fit in an `Int`
+and satisfy `0 ≤ matched ≤ comparable`. `RawScore` checks that the value converts
+to a finite `Float64`. Both constructors reject invalid values immediately.
+For example, `IdentityCounts(5, 4)` and `RawScore(Inf)` raise `ArgumentError`.
+
+Iduna applies the same finite-value check to plain numbers returned by `score_fn`,
+including the reference self score, before calling the normalizer. Normalized
+values and any supplied divisors must also convert to finite `Float64` values.
+Invalid results stop the run before Iduna writes the score tables.
 
 ### Example using saved probabilities
 
@@ -376,6 +386,28 @@ Iduna copies `hhalign_score`, `probability` and `e_value` by name into
 the object. Diagnostics can be missing or non-finite. They do not change the
 raw value or supply identity counts.
 
+You can also put your own Julia object in `diagnostics`. A custom normalizer
+receives the original score and can read the extra fields directly.
+
+```jldoctest
+using Iduna.EPLI
+
+struct RunInfo
+    run_id::String
+end
+
+let info = RunInfo("trial")
+    score = RawScore(12; counts = IdentityCounts(3, 4), diagnostics = info)
+    (raw_score(score), score.counts.matched_positions, score.diagnostics.run_id)
+end
+
+# output
+
+(12.0, 3, "trial")
+```
+
+Keep shared diagnostic data read-only when processing samples in parallel.
+
 ### Write a normalization function
 
 Suppose your `score_fn` returns percentages and your report needs fractions.
@@ -405,22 +437,6 @@ Your function receives the original return value of `score_fn`. The keyword
 to have Iduna call `score_fn` once with the reference path twice and pass that
 result to your function. Iduna does this automatically for
 `normalization=:self_reference`.
-
-### Use your own Julia type
-
-For a score that needs its own fields or validation rules, define a subtype of
-`Iduna.EPLI.ScoreResult`. You choose the field names. Iduna reads the object
-through methods with these fixed names.
-
-| Method | When to implement it |
-| --- | --- |
-| [`Iduna.EPLI.raw_score`](@ref Iduna.EPLI.raw_score) | Required. Return the number before normalization. |
-| [`Iduna.EPLI.identity_counts`](@ref Iduna.EPLI.identity_counts) | Return `IdentityCounts` if available. The default is `nothing`. |
-| [`Iduna.EPLI.score_diagnostics`](@ref Iduna.EPLI.score_diagnostics) | Return optional tool output. The default is an empty named tuple. |
-
-Iduna checks each score and its counts before calling the normalizer, including
-the reference self score. Invalid results stop the run before Iduna writes the
-tables.
 
 ## [EPLI for ThorAxe Seed Selection](@id epli-seeds)
 
