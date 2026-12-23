@@ -250,9 +250,10 @@ as written, for example `normalization=:none`, without quotation marks.
 | `:none` | Raw score, before any scaling | 12 stays 12 |
 | `:self_reference` | Percentage of the reference score | 15 relative to 10 gives 150 |
 
-The default requires `IdentityCounts`. Using it with a `RawScore` raises a
-`MethodError`. The other options accept either type. With `:none`, the divisor
-in `scores.csv` is empty. For other scales, see [Write a normalization function](@ref).
+The default requires `IdentityCounts`. Using it with a `RawScore` causes a
+`MethodError`, which may appear inside a task error when samples run in parallel.
+The other options accept either type. With `:none`, the divisor in `scores.csv`
+is empty. For other scales, see [Write a normalization function](@ref).
 
 For example, `hhsuite_profile_score` returns a `RawScore` without counts.
 
@@ -291,31 +292,32 @@ Return one of these two types. Julia checks the values when you create them.
 ### Example using saved probabilities
 
 Suppose you already have a probability for each sample. A Julia dictionary
-(`Dict`) lets you look up a value by its label. This example uses one sample
-and needs no files.
+(`Dict`) lets you look up a value by its label. The `let` block keeps the
+dictionary local to this example, which uses one sample and needs no files.
 
 ```jldoctest
 using Iduna.EPLI
 
-const PROBABILITIES = Dict("sequence_subset_001" => 0.8)
+let probabilities = Dict("sequence_subset_001" => 0.8)
+    function saved_probability(reference_path, sample_path; logs_dir, label)
+        p = probabilities[label]
+        0 <= p <= 1 || throw(ArgumentError("Probability outside [0, 1] for $label"))
+        return RawScore(p)
+    end
 
-function saved_probability(reference_path, sample_path; logs_dir, label)
-    p = PROBABILITIES[label]
-    0 <= p <= 1 || throw(ArgumentError("Probability outside [0, 1] for $label"))
-    return RawScore(p)
+    score = saved_probability("full.fasta", "sample.fasta";
+        logs_dir = nothing, label = "sequence_subset_001")
+    raw_score(score)
 end
-
-score = saved_probability("full.fasta", "sample.fasta";
-    logs_dir = nothing, label = "sequence_subset_001")
-raw_score(score)
 
 # output
 
 0.8
 ```
 
-Pass `score_fn=saved_probability` and `normalization=:none` to `epli_score`
-to keep the 0 to 1 scale. Include a value for every sample label in your run.
+To keep the 0 to 1 scale, call `epli_score` inside the same `let` block with
+`score_fn=saved_probability` and `normalization=:none`. Include a value for
+every sample label in your run.
 Use values from the same input and samples, and leave the dictionary unchanged
 while Iduna processes samples in parallel.
 
@@ -337,16 +339,20 @@ score = IdentityCounts(3, 4; metadata = (; run_id = "trial"))
 ```
 
 `epli_score` saves the sample table at `joinpath(workdir, "scores.csv")`.
-The result gives you this path in `result.scores_path`. Iduna copies
-`hhalign_score`, `probability` and `e_value` from the metadata into this table.
-Missing values leave empty cells. Metadata can include non-finite values.
-Other fields, such as `run_id`, remain available to your normalization function
+The result gives you this path in `result.scores_path`. Iduna copies the
+`hhalign_score`, `probability` and `e_value` properties into the table when
+present. For example, it reads `score.metadata.probability`. Dictionary keys
+alone do not populate these columns. Missing values leave empty cells.
+Metadata can include non-finite values.
+
+Your normalization function can read any other information, such as `run_id`,
 through `score.metadata`. You can also supply your own Julia object as metadata.
 
 ### Write a normalization function
 
-Pass `normalization=as_fraction` to `epli_score` to convert a percentage to a
-fraction. The function receives the original score returned by `score_fn`.
+If your `score_fn` returns a percentage as a `RawScore`, pass
+`normalization=as_fraction` to `epli_score` to convert it to a fraction.
+The function receives the original score returned by `score_fn`.
 
 ```jldoctest
 using Iduna.EPLI
@@ -399,7 +405,8 @@ is a number. The optional `missing_epli_reason` field explains an absent score.
 failed eligibility checks, and `:not_recorded` means no reason was saved.
 A seed with a score always has `missing_epli_reason === nothing`.
 
-In `candidate_summary.csv`, `pid_sample_count` must be a nonnegative integer.
+In `candidate_summary.csv`, use `true` or `false` for `eligible` and `selected`.
+Iduna also accepts `1` and `0`. The `pid_sample_count` must be a nonnegative integer.
 If `selection_mode` is present, `all_candidates` requires zero and
 `sampled_selection` requires a positive count.
 
