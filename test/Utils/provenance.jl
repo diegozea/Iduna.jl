@@ -106,6 +106,7 @@ end
             x -> x["schema_version"] = 1.0,
             x -> x["snapshot_id"] = " ",
             x -> delete!(x["components"], "db_seq"),
+            x -> x["components"]["db_seq"] = repeat("a", 64) * "\n",
             x -> x["components"]["db_seq"] = "not-a-hash")
             record = snapshot!()
             update(record)

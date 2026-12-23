@@ -1,4 +1,4 @@
-const _ALIGNMENT_CACHE_SCHEMA_VERSION = 4
+const _ALIGNMENT_CACHE_SCHEMA_VERSION = 5
 
 function _aligner_provenance(aligner_cache_id::Union{Nothing, AbstractString};
         implementation_fn::Function = _implementation_identity)

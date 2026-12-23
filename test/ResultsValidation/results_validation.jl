@@ -307,8 +307,6 @@ end
     end
 end
 
-include("relative_workdirs.jl")
-
 @testset "validation provenance controls reuse" begin
     mktempdir() do root
         path = joinpath(root, "seed.sto")
@@ -346,3 +344,5 @@ include("relative_workdirs.jl")
         @test Iduna.Utils._read_stage_state(stage_dir)["action"] == "rebuild"
     end
 end
+
+include("relative_workdirs.jl")

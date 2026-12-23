@@ -139,7 +139,8 @@ end
 function _specieslist_identity_hash(specieslist::Union{Nothing, AbstractString})
     value = _normalized_specieslist(specieslist)
     return _inspect_thoraxe_identity() do
-        content = value !== nothing && _specieslist_file(value) ? _file_sha256(value) : nothing
+        content = value !== nothing && _specieslist_file(value) ? _file_sha256(value) :
+                  nothing
         _identity_hash((; value, content))
     end
 end

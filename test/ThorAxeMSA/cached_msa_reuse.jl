@@ -149,7 +149,7 @@
                             Iduna.ThorAxeMSA.build_thoraxe_msa(target, requested;
                                 pid_thresholds = [10.0], specieslist = "homo_sapiens",
                                 cached_thoraxe_input_dir = source, pid_sample_count = 0,
-                                pid_sample_seed = 7)
+                                pid_sample_seed = 7, _provenance = provenance)
                         end
                         @test any(
                             log -> log.message ==

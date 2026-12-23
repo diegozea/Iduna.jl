@@ -61,7 +61,7 @@ function _read_mmseqs_snapshot(db::AbstractString, manifest::AbstractString)
     _require_mmseqs_components(files, basename(db))
     Set(keys(components)) == Set(files) ||
         error("component inventory does not match database files")
-    all(hash -> hash isa AbstractString && occursin(r"^[0-9a-f]{64}$", hash),
+    all(hash -> hash isa AbstractString && occursin(r"\A[0-9a-f]{64}\z", hash),
         values(components)) || error("components require SHA-256 checksums")
     # These checks bind a prepared immutable snapshot declaration, not mutable DB bytes.
     return (; snapshot_id = String(snapshot),
