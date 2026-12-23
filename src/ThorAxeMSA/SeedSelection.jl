@@ -59,7 +59,7 @@ function select_best_seed(summary_path::AbstractString)
     df = _candidate_summary_dataframe(summary_path)
     isempty(df) && error("Cannot select a seed from an empty candidate summary.")
     if :eligible in propertynames(df)
-        df = df[[!ismissing(value) && _truthy(value) for value in df.eligible], :]
+        df = df[coalesce.(df.eligible, false), :]
     end
     :epli in propertynames(df) || error("Candidate summary has no epli column.")
     scores = _parse_candidate_scores(df)
@@ -117,12 +117,9 @@ end
 function _selected_candidate_seeds(summary_path::AbstractString)
     df = _candidate_summary_dataframe(summary_path)
     :selected in propertynames(df) || return [select_best_seed(summary_path)]
-    eligible = if :eligible in propertynames(df)
-        [!ismissing(value) && _truthy(value) for value in df.eligible]
-    else
-        trues(nrow(df))
-    end
-    selected = [!ismissing(value) && _truthy(value) for value in df.selected]
+    eligible = :eligible in propertynames(df) ? coalesce.(df.eligible, false) :
+               trues(nrow(df))
+    selected = coalesce.(df.selected, false)
     if any(selected .& .!eligible)
         throw(ArgumentError("Selected candidates must be eligible."))
     end
@@ -138,7 +135,7 @@ end
 function _eligible_candidate_seeds(summary_path::AbstractString)
     df = _candidate_summary_dataframe(summary_path)
     :eligible in propertynames(df) || error("Candidate summary has no eligible column.")
-    eligible = df[[!ismissing(value) && _truthy(value) for value in df.eligible], :]
+    eligible = df[coalesce.(df.eligible, false), :]
     isempty(eligible) && error("No eligible PID candidates are available.")
     # This path selects all eligible candidates when sampling is disabled.
     scores = _parse_candidate_scores(eligible; allow_absent = true)
@@ -216,7 +213,7 @@ function _candidate_summary_warnings(summary_path::AbstractString)
         issue = row.msa0_issue
         (ismissing(issue) || isempty(String(issue))) && continue
         pid_label = format_pid(Float64(row.pid))
-        if !(!ismissing(row.eligible) && _truthy(row.eligible))
+        if row.eligible !== true
             push!(warnings, "PID $(pid_label) excluded from seed selection: $(issue)")
         elseif String(row.msa0_status) != "ok"
             push!(warnings, "PID $(pid_label) candidate retained with warning: $(issue)")

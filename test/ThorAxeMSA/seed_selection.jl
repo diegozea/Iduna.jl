@@ -137,6 +137,22 @@ end
         path = joinpath(tmp, "candidate_summary.csv")
         header = "pid,pid_order,eligible,selected,epli,stockholm_path,fasta_path"
         valid = "10,1,true,true,7.5e1,s10.sto,s10.fa"
+        # A leading 1 followed by true can make CSV infer strings and hide the first row.
+        for (a, b) in (("1", "true"), ("true", "1"))
+            first_row = "10,1,$a,$a,75,s10.sto,s10.fa"
+            second_row = "20,2,$b,$b,50,s20.sto,s20.fa"
+            write_seed_csv(path, header, first_row, second_row)
+            @test [s.pid for s in T._selected_candidate_seeds(path)] == [10, 20]
+            write_seed_csv(path, header, replace(first_row, "75" => "NaN"), second_row)
+            for reader in readers
+                @test_throws ArgumentError reader(path)
+            end
+        end
+        for flags in ("invalid,false", "true,invalid")
+            write_seed_csv(path, header, valid, "20,2,$flags,50,s20.sto,s20.fa")
+            @test_throws T.CSV.Error T._selected_candidate_seeds(path)
+        end
+
         # Only eligible rows need a valid numeric field.
         for token in ("NA", "invalid", "false")
             write_seed_csv(path, header, valid, "20,2,false,false,$token,s20.sto,s20.fa")

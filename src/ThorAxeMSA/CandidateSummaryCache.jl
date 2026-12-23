@@ -3,6 +3,9 @@
 
 const _CANDIDATE_SUMMARY_TYPES = Dict(
     :pid => Float64,
+    # Mixed 0/1 and true/false flags must parse the same way in any row order.
+    :eligible => Bool,
+    :selected => Bool,
     # Inference can turn false or an underflowing float into a zero count.
     :pid_sample_count => Int,
     :pid_thresholds_key => String,
