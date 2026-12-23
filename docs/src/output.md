@@ -36,7 +36,7 @@ around it. By default, `workdir` is a directory named after the input ID.
       pid_10.00/
         candidate_msa_full.fasta
         candidate_msa_full.sto
-        scores.csv
+        scores.csv  # scored candidates only
         sequences/
           candidate_sequences_full.fasta
           candidate_sequences_species_subset_001.fasta  # independent sampling only
@@ -86,14 +86,15 @@ manifests, making reruns auditable without using it as the source of truth.
 
 `thoraxe_msa/runs/` keeps the raw ThorAxe output for each percent identity (PID)
 candidate and its species samples. `thoraxe_msa/candidates/` stores each PID's
-full-species candidate `msa_0`, sampled species list paths, gap-free sequence
-files, and per-PID score CSV. With `sampling_strategy=:common` or `:input`,
+full-species candidate `msa_0`, sampled species list paths and gap-free sequence
+files. Each scored candidate also has a `pid_<value>/scores.csv` file.
+With `sampling_strategy=:common` or `:input`,
 shared sampled species lists live in `thoraxe_msa/samples/species/` and each
 PID-local sampled species path is a symlink to the matching shared file.
 `thoraxe_msa/candidate_summary.csv` records validation status, eligibility,
 EPLI scores, candidate size, and the selected seed rows. An unavailable score
 has an empty `epli` cell in CSV and a `null` value in `result.json`. Check
-`epli_reason` for the [reason a score is absent](@ref epli-seeds).
+`missing_epli_reason` for the [reason a score is absent](@ref epli-seeds).
 
 MSA paths are also available from the returned [`IdunaResult`](@ref):
 
@@ -127,10 +128,9 @@ writes seed statistics to `validation/pid_<value>/stats.csv`, with expanded-MSA
 fields left missing.
 
 By default, Iduna selects one percent identity (PID) seed. Set
-`pid_sample_count=0` to skip seed selection and carry every eligible PID
-candidate forward, producing one
-validation directory and, unless `no_expansion=true`, one expansion directory
-per selected PID. `result.expansions` is seed-indexed and may contain `missing`
+`pid_sample_count=0` to skip EPLI calculation and ranking. Every eligible PID
+candidate then gets a validation directory and, unless `no_expansion=true`,
+an expansion directory. `result.expansions` is seed-indexed and may contain `missing`
 for a seed whose expansion is unavailable.
 
 `expanded_msa/` is the full MMseqs2 cluster-expanded MSA and remains the main

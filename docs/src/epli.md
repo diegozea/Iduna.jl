@@ -290,60 +290,58 @@ Return one of these two types. Julia checks the values when you create them.
 
 ### Example using saved probabilities
 
-`probability_lookup` creates a function that finds each probability by label
-and checks that it lies between 0 and 1. Use `raw_score` to read the value
-before normalization.
+Suppose you already have a probability for each sample. A Julia dictionary
+(`Dict`) lets you look up a value by its label. This example uses one sample
+and needs no files.
 
 ```jldoctest
 using Iduna.EPLI
 
-function probability_lookup(saved)
-    function saved_probability(reference_path, sample_path; logs_dir, label)
-        p = saved[label]
-        0 <= p <= 1 || throw(ArgumentError("Probability outside [0, 1] for $label"))
-        return RawScore(p)
-    end
-    return saved_probability
+const PROBABILITIES = Dict("sequence_subset_001" => 0.8)
+
+function saved_probability(reference_path, sample_path; logs_dir, label)
+    p = PROBABILITIES[label]
+    0 <= p <= 1 || throw(ArgumentError("Probability outside [0, 1] for $label"))
+    return RawScore(p)
 end
 
-let score_fn = probability_lookup(Dict("sequence_subset_001" => 0.8))
-    score = score_fn("full.fasta", "sample.fasta";
-        logs_dir = nothing, label = "sequence_subset_001")
-    raw_score(score)
-end
+score = saved_probability("full.fasta", "sample.fasta";
+    logs_dir = nothing, label = "sequence_subset_001")
+raw_score(score)
 
 # output
 
 0.8
 ```
 
-Pass `score_fn=probability_lookup(saved_values)` and `normalization=:none` to
-`epli_score` to keep the 0 to 1 scale. Supply one value per label for the same
-input and samples. Keep shared data read-only when processing samples in parallel.
+Pass `score_fn=saved_probability` and `normalization=:none` to `epli_score`
+to keep the 0 to 1 scale. Include a value for every sample label in your run.
+Use values from the same input and samples, and leave the dictionary unchanged
+while Iduna processes samples in parallel.
 
 ### Include extra information
 
-Both score types accept `diagnostics` for optional data, such as tool output.
-Here, `(; run_id = "trial")` creates a named tuple, a collection of values
-you can read by name.
+Use `metadata` on `RawScore` or `IdentityCounts` to attach a run identifier,
+tool output or other information. Here, `(; run_id = "trial")` creates a named
+tuple, a collection of values you can read by name.
 
 ```jldoctest
 using Iduna.EPLI
 
-let score = IdentityCounts(3, 4; diagnostics = (; run_id = "trial"))
-    (raw_score(score), score.diagnostics.run_id)
-end
+score = IdentityCounts(3, 4; metadata = (; run_id = "trial"))
+(raw_score(score), score.metadata.run_id)
 
 # output
 
 (3.0, "trial")
 ```
 
-Iduna copies `hhalign_score`, `probability` and `e_value` into `scores.csv`.
-An unreadable optional value leaves a blank cell. Diagnostics can include
-missing or non-finite values. Other fields, such as `run_id`, stay on the
-score for your normalization function. You can also pass your own Julia object
-as `diagnostics`.
+`epli_score` saves the sample table at `joinpath(workdir, "scores.csv")`.
+The result gives you this path in `result.scores_path`. Iduna copies
+`hhalign_score`, `probability` and `e_value` from the metadata into this table.
+Missing values leave empty cells. Metadata can include non-finite values.
+Other fields, such as `run_id`, remain available to your normalization function
+through `score.metadata`. You can also supply your own Julia object as metadata.
 
 ### Write a normalization function
 
@@ -354,21 +352,22 @@ fraction. The function receives the original score returned by `score_fn`.
 using Iduna.EPLI
 
 function as_fraction(score::RawScore; reference_score = nothing)
-    return raw_score(score) / 100
+    return NormalizedScore(raw_score(score) / 100; divisor = 100)
 end
 
-as_fraction(RawScore(75))
+as_fraction(RawScore(75)).value
 
 # output
 
 0.75
 ```
 
-Return a number or a named tuple such as
-`(; normalized_score = 0.75, normalization_score = 100)`. The first field
-enters the median. The second records the divisor in `scores.csv` and can be
-omitted to leave the cell empty. Scores and divisors must convert to finite
-`Float64` values. Invalid scores stop the run before Iduna writes the tables.
+Return a `NormalizedScore` with the value that should enter the median.
+In this example, Iduna records 0.75 in `normalized_score` and 100 in
+`normalization_score` in `scores.csv`. The division happens only in
+`as_fraction`. Use `NormalizedScore(value)` to leave the divisor column empty.
+The constructor checks that both numbers convert to finite `Float64` values.
+Invalid scores stop the run before Iduna writes the tables.
 
 The keyword `reference_score` defaults to `nothing` for custom functions.
 Set `compute_reference_self_score=true` to receive the result of calling
@@ -377,22 +376,28 @@ Set `compute_reference_self_score=true` to receive the result of calling
 ## [EPLI for ThorAxe Seed Selection](@id epli-seeds)
 
 A **seed MSA** is a starting alignment from ThorAxe. With `pid_sample_count=0`,
-`iduna` keeps every eligible seed and skips EPLI. Calling `epli_value(seed)`
-when the score is absent raises `ArgumentError`. For a result from `iduna` or
-`load_result` with at least one seed, check for `nothing` first.
+`iduna` still checks eligibility. It skips both EPLI calculation and ranking
+by EPLI, so every eligible candidate becomes a seed.
+
+Calling `epli_value(seed)` when the score is absent raises `ArgumentError`.
+For a result from `iduna` or `load_result` with at least one seed, check for
+`nothing` first.
 
 ```julia
 seed = first(pipeline_result.thoraxe_msa.seeds)
 if seed.epli === nothing
-    println("EPLI unavailable (", something(seed.epli_reason, :not_recorded), ")")
+    reason = something(seed.missing_epli_reason, :not_recorded)
+    println("EPLI unavailable ($reason)")
 else
     println(epli_value(seed))
 end
 ```
 
 An absent score appears as an empty CSV cell or JSON `null`. A measured zero
-is a number. The optional `seed.epli_reason` can be `:sampling_disabled`,
-`:ineligible`, `:not_recorded` or `nothing`.
+is a number. The optional `missing_epli_reason` field explains an absent score.
+`:sampling_disabled` means sampling was off, `:ineligible` means the candidate
+failed eligibility checks, and `:not_recorded` means no reason was saved.
+A seed with a score always has `missing_epli_reason === nothing`.
 
 In `candidate_summary.csv`, `pid_sample_count` must be a nonnegative integer.
 If `selection_mode` is present, `all_candidates` requires zero and
