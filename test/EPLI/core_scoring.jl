@@ -16,13 +16,13 @@ using MIToS.MSA: AnnotatedSequence
                     compute_reference_self_score = true)),
             ("normalization_missing",
                 (; score_fn = valid_score,
-                    normalization_fn = (score; kwargs...) -> missing)),
+                    normalization = (score; kwargs...) -> missing)),
             ("missing_value",
                 (; score_fn = valid_score,
-                    normalization_fn = (score; kwargs...) -> (; normalization_score = 10))),
+                    normalization = (score; kwargs...) -> (; normalization_score = 10))),
             ("invalid_denominator",
                 (; score_fn = valid_score,
-                    normalization_fn = (score; kwargs...) -> (;
+                    normalization = (score; kwargs...) -> (;
                         normalized_score = 1, normalization_score = "bad")))
         )
         for (label, callbacks) in cases
@@ -39,12 +39,12 @@ end
     E = Iduna.EPLI
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
-        function run_sample(name, score_fn, normalization_fn)
+        function run_sample(name, score_fn, normalization)
             return E.epli_score(input, joinpath(tmp, name), copy_aligner;
-                score_fn, normalization_fn, sample_count = 1, progress_enabled = false)
+                score_fn, normalization, sample_count = 1, progress_enabled = false)
         end
         number = (args...; kwargs...) -> Float32(0.75)
-        result = run_sample("number", number, E.no_normalization)
+        result = run_sample("number", number, :none)
         @test Iduna.epli_value(result) === 0.75
         @test result.reference_score === nothing
         @test only(result.rows).raw_score === 0.75
@@ -53,7 +53,7 @@ end
 
         counts = E.IdentityCounts(3, 4; diagnostics = (; e_value = 0.01))
         counted = (args...; kwargs...) -> counts
-        result = run_sample("counts", counted, E.comparable_positions_normalization)
+        result = run_sample("counts", counted, :comparable_positions)
         row = only(E.CSV.File(result.scores_path))
         @test (row.raw_score, row.normalized_score, row.normalization_score) == (3, 75, 4)
         @test (row.matched_positions, row.comparable_positions) == (3, 4)
@@ -69,7 +69,7 @@ end
         @test ismissing(only(result.rows).normalization_score)
 
         numeric_score = (args...; label, kwargs...) -> label == "reference_self" ? 4 : 3
-        result = run_sample("reference", numeric_score, E.self_reference_normalization)
+        result = run_sample("reference", numeric_score, :self_reference)
         @test result.reference_score === 4
         @test Iduna.epli_value(result) === 75.0
     end
@@ -95,36 +95,51 @@ end
         end
         default = run_sample("default")
         @test Iduna.epli_value(default) === 75.0
-        @test default.normalization_function == string(E.comparable_positions_normalization)
-        for (method, fn, expected, divisor) in (
-            (:comparable_positions, E.comparable_positions_normalization, 75.0, 4.0),
-            (:self_reference, E.self_reference_normalization, 150.0, 2.0),
-            (:none, E.no_normalization, 3.0, missing))
+        @test default.normalization_function == "comparable_positions"
+        for (method, expected, divisor) in (
+            (:comparable_positions, 75.0, 4.0),
+            (:self_reference, 150.0, 2.0),
+            (:none, 3.0, missing))
             result = run_sample(string(method); normalization = method)
             @test reference_calls[] == (method === :self_reference ? 1 : 0)
             @test Iduna.epli_value(result) === expected
             @test all(row -> isequal(row.normalization_score, divisor), result.rows)
-            @test result.normalization_function == string(fn)
-            @test only(E.CSV.File(result.summary_path)).normalization_function == string(fn)
-            legacy = run_sample("legacy_$method"; normalization_fn = fn)
-            @test legacy.reference_score === result.reference_score
-            @test legacy.epli === result.epli
-            @test legacy.normalization_function == result.normalization_function
+            @test result.normalization_function == string(method)
+            summary = only(E.CSV.File(result.summary_path))
+            @test summary.normalization_function == string(method)
         end
 
         custom = run_sample("custom"; normalization = TypedTestNormalizer(),
             compute_reference_self_score = true)
         @test reference_calls[] == 1
         @test Iduna.epli_value(custom) === 150.0
+        @test custom.normalization_function == string(TypedTestNormalizer())
         @test_throws ErrorException E.epli_score(input, joinpath(tmp, "disabled"),
             copy_aligner; score_fn, normalization = :self_reference,
             compute_reference_self_score = false, sample_count = 1, progress_enabled = false)
 
-        for options in ((; normalization = :unknown), (; normalization = "none"),
-            (; normalization = :none, normalization_fn = E.no_normalization))
-            @test_throws ArgumentError run_sample("invalid"; options...)
+        for invalid in (:unknown, "none", nothing)
+            @test_throws ArgumentError run_sample("invalid"; normalization = invalid)
             @test !ispath(joinpath(tmp, "invalid"))
         end
+        @test_throws MethodError run_sample("old_keyword"; normalization_fn = :none)
+    end
+end
+
+@testset "No normalization reads the raw value once" begin
+    E = Iduna.EPLI
+    mktempdir() do tmp
+        input = write_epli_test_input(tmp)
+        reads = Ref(0)
+        score = CountedRawScore(reads)
+        result = E.epli_score(input, joinpath(tmp, "raw"), copy_aligner;
+            score_fn = (args...; kwargs...) -> score, normalization = :none,
+            sample_count = 1, progress_enabled = false)
+        @test reads[] == 1
+        row = only(result.rows)
+        @test row.raw_score === row.normalized_score === row.epli_component === -0.0
+        @test ismissing(row.normalization_score)
+        @test ismissing(only(E.CSV.File(result.scores_path)).normalization_score)
     end
 end
 
@@ -134,28 +149,28 @@ end
     raw = CustomRawScore(Float32(-2))
     @test E.identity_counts(raw) === nothing
     @test E.score_diagnostics(raw) == (;)
-    @test_throws ArgumentError E.comparable_positions_normalization(raw)
+    @test_throws ArgumentError E._comparable_positions_normalization(raw)
     # Custom numeric storage must not introduce integer or Float32 overflow.
     for value in (typemax(Int), floatmax(Float32), 3 // 4)
-        normalized = E.self_reference_normalization(CustomRawScore(value);
+        normalized = E._self_reference_normalization(CustomRawScore(value);
             reference_score = CustomRawScore(value))
         @test normalized.normalized_score ≈ 100.0
         @test normalized.normalization_score === Float64(value)
     end
     for invalid in (NaN, Inf, -Inf)
-        @test_throws ArgumentError E.self_reference_normalization(CustomRawScore(invalid);
+        @test_throws ArgumentError E._self_reference_normalization(CustomRawScore(invalid);
             reference_score = CustomRawScore(1))
-        @test_throws ArgumentError E.self_reference_normalization(CustomRawScore(1);
+        @test_throws ArgumentError E._self_reference_normalization(CustomRawScore(1);
             reference_score = CustomRawScore(invalid))
     end
     mktempdir() do tmp
         input = write_epli_test_input(tmp)
         score_fn = (args...; label, kwargs...) -> label == "reference_self" ?
                                                   CustomRawScore(4) : raw
-        for (normalizer, expected) in ((E.no_normalization, -2.0),
-            (E.self_reference_normalization, -50.0))
-            result = E.epli_score(input, joinpath(tmp, string(normalizer)), copy_aligner;
-                score_fn, normalization_fn = normalizer, sample_count = 1,
+        for (normalization, expected) in ((:none, -2.0), (:self_reference, -50.0))
+            result = E.epli_score(
+                input, joinpath(tmp, string(normalization)), copy_aligner;
+                score_fn, normalization, sample_count = 1,
                 sample_seed = 1, progress_enabled = false)
             @test Iduna.epli_value(result) === expected
             @test result.samples_without_identity_counts == 1
@@ -167,12 +182,12 @@ end
             function normalize_custom(value; reference_score)
                 @test value === score # The normalizer receives the user's own type.
                 @test E.score_diagnostics(value).note === :preserved
-                return E.comparable_positions_normalization(value)
+                return E._comparable_positions_normalization(value)
             end
             result = E.epli_score(
                 input, joinpath(tmp, "counts_$(counts.comparable_positions)"),
                 copy_aligner; score_fn = (args...; kwargs...) -> score,
-                normalization_fn = normalize_custom, sample_count = 1,
+                normalization = normalize_custom, sample_count = 1,
                 sample_seed = 1, progress_enabled = false)
             row = only(result.rows)
             @test Iduna.epli_value(result) ==
@@ -205,17 +220,17 @@ end
         cases = (
             ("sample",
                 (; score_fn = constant_score_callback(NaN),
-                    normalization_fn = observed_normalization)),
+                    normalization = observed_normalization)),
             ("reference",
                 (; score_fn = invalid_reference_score,
-                    normalization_fn = observed_normalization,
+                    normalization = observed_normalization,
                     compute_reference_self_score = true)),
             ("normalization",
                 (; score_fn = constant_score_callback(10),
-                    normalization_fn = invalid_normalization)),
+                    normalization = invalid_normalization)),
             ("denominator",
                 (; score_fn = constant_score_callback(10),
-                    normalization_fn = (score; kwargs...) -> (;
+                    normalization = (score; kwargs...) -> (;
                         normalized_score = 1, normalization_score = Inf)))
         )
         for (label, callbacks) in cases
@@ -248,7 +263,7 @@ end
                 end
                 workdir = joinpath(tmp, "$(stage)_$(name)")
                 @test_throws error_type E.epli_score(input, workdir, copy_aligner;
-                    score_fn, normalization_fn = observed_normalization,
+                    score_fn, normalization = observed_normalization,
                     compute_reference_self_score = self_score, sample_count = 1,
                     sample_seed = 1, progress_enabled = false)
                 @test !isfile(joinpath(workdir, "scores.csv"))
@@ -264,7 +279,7 @@ end
         failed_workdir = joinpath(tmp, "mixed_samples")
         error_type = Threads.threadpoolsize() > 1 ? CompositeException : ArgumentError
         @test_throws error_type E.epli_score(input, failed_workdir, copy_aligner;
-            score_fn = mixed_score, normalization_fn = E.no_normalization,
+            score_fn = mixed_score, normalization = :none,
             sample_count = 2, sample_seed = 1, progress_enabled = false)
         @test !isfile(joinpath(failed_workdir, "scores.csv"))
         @test !isfile(joinpath(failed_workdir, "summary.csv"))
@@ -272,7 +287,7 @@ end
         result = E.epli_score(
             input, joinpath(tmp, "extreme_finite"), copy_aligner;
             score_fn = constant_score_callback(floatmax(Float64)),
-            normalization_fn = E.no_normalization,
+            normalization = :none,
             sample_count = 2, sample_seed = 1, progress_enabled = false)
         @test result.epli.value == floatmax(Float64)
         @test isfile(result.scores_path)
@@ -289,13 +304,13 @@ end
                 matched_positions = 12, comparable_positions = 0,
                 custom_metadata = :preserved))
         score_fn = (reference, sample; kwargs...) -> score
-        normalization_fn = (value; kwargs...) -> begin
+        normalization = (value; kwargs...) -> begin
             @test Iduna.EPLI.score_diagnostics(value).custom_metadata === :preserved
             @test Iduna.EPLI.score_diagnostics(value).matched_positions == 12
             return 150
         end
         result = Iduna.EPLI.epli_score(input, joinpath(tmp, "run"), copy_aligner;
-            score_fn, normalization_fn, sample_count = 1, sample_seed = 1,
+            score_fn, normalization, sample_count = 1, sample_seed = 1,
             progress_enabled = false)
         row = only(result.rows)
         @test row.raw_score === -2.0
@@ -329,12 +344,12 @@ mktempdir() do tmp
             Iduna.EPLI.read_file(sample_msa, Iduna.EPLI.FASTA))
         return Iduna.EPLI.IdentityCounts(10 * n_sample, 100)
     end
-    normalization_fn = (score; reference_score = nothing) -> (;
+    normalization = (score; reference_score = nothing) -> (;
         normalized_score = Iduna.EPLI.raw_score(score) + 1, normalization_score = -1)
 
     result = Iduna.EPLI.epli_score(input, joinpath(tmp, "run"), copy_aligner;
         score_fn,
-        normalization_fn,
+        normalization,
         sample_count = 3,
         sample_fraction = 0.5,
         sample_seed = 7,
@@ -365,7 +380,7 @@ mktempdir() do tmp
 
     repeat_result = Iduna.EPLI.epli_score(input, joinpath(tmp, "repeat"), copy_aligner;
         score_fn,
-        normalization_fn,
+        normalization,
         sample_count = 3,
         sample_fraction = 0.5,
         sample_seed = 7,
@@ -387,11 +402,10 @@ mktempdir() do tmp
     ]
     workdir = joinpath(tmp, "mitos_sequences")
     score_fn = sample_size_score
-    normalization_fn = Iduna.EPLI.no_normalization
 
     result = Iduna.EPLI.epli_score(sequences, workdir, padded_aligner;
         score_fn,
-        normalization_fn,
+        normalization = :none,
         sample_count = 2,
         sample_fraction = 0.5,
         sample_seed = 23,
@@ -421,7 +435,7 @@ mktempdir() do tmp
     single_result = Iduna.EPLI.epli_score(sequences[1], joinpath(tmp, "single"),
         padded_aligner;
         score_fn,
-        normalization_fn,
+        normalization = :none,
         sample_count = 1,
         sample_fraction = 1.0,
         sample_seed = 23,
@@ -447,12 +461,11 @@ mktempdir() do tmp
             logs_dir, run_label, aligner_args)
     end
     score_fn = constant_score_callback(1.0)
-    normalization_fn = Iduna.EPLI.no_normalization
 
     result = Iduna.EPLI.epli_score(input, joinpath(tmp, "strict"),
         strict_aligner;
         score_fn,
-        normalization_fn,
+        normalization = :none,
         sample_count = 1,
         sample_fraction = 1.0,
         sample_seed = 17,
@@ -471,11 +484,10 @@ mktempdir() do tmp
         ">seq2\nA\n" *
         ">seq3\nA.A\n")
     score_fn = constant_score_callback(5.0)
-    normalization_fn = Iduna.EPLI.no_normalization
 
     result = Iduna.EPLI.epli_score(input, workdir, padded_aligner;
         score_fn,
-        normalization_fn,
+        normalization = :none,
         sample_count = 1,
         sample_fraction = 1.0,
         sample_seed = 13,
@@ -506,12 +518,11 @@ mktempdir() do tmp
         ">seq3\nAAAA\n")
     msa = Iduna.EPLI.read_file(aligned_input, Iduna.EPLI.FASTA)
     score_fn = sample_size_score
-    normalization_fn = Iduna.EPLI.no_normalization
 
     msa_result = Iduna.EPLI.epli_score(msa, joinpath(tmp, "msa"),
         padded_aligner;
         score_fn,
-        normalization_fn,
+        normalization = :none,
         sample_count = 2,
         sample_fraction = 0.5,
         sample_seed = 19,
@@ -520,7 +531,7 @@ mktempdir() do tmp
     fasta_result = Iduna.EPLI.epli_score(unaligned_input, joinpath(tmp, "fasta"),
         padded_aligner;
         score_fn,
-        normalization_fn,
+        normalization = :none,
         sample_count = 2,
         sample_fraction = 0.5,
         sample_seed = 19,
@@ -557,7 +568,6 @@ mktempdir() do tmp
         ">seq2\nAAAT\n" *
         ">seq3\nAATT\n")
     score_fn = constant_score_callback(7.0)
-    normalization_fn = Iduna.EPLI.no_normalization
     namedtuple_aligner = (input_fasta, output_fasta; logs_dir = nothing,
         run_label = "run", aligner_args = Cmd(String[])) -> begin
         mkpath(dirname(output_fasta))
@@ -568,7 +578,7 @@ mktempdir() do tmp
     result = Iduna.EPLI.epli_score(input, joinpath(tmp, "named"),
         namedtuple_aligner;
         score_fn,
-        normalization_fn,
+        normalization = :none,
         sample_count = 1,
         sample_fraction = 1.0,
         sample_seed = 11,
@@ -610,10 +620,9 @@ mktempdir() do tmp
             logs_dir, run_label, aligner_args)
     end
     score_fn = constant_score_callback(1.0)
-    normalization_fn = Iduna.EPLI.no_normalization
     function run_cached(; aligner_fn = cached_aligner, sample_fraction = 1.0, kwargs...)
         Iduna.EPLI.epli_score(input, workdir, aligner_fn;
-            score_fn, normalization_fn, sample_count = 1, sample_seed = 3,
+            score_fn, normalization = :none, sample_count = 1, sample_seed = 3,
             sample_fraction, progress_enabled = false, kwargs...)
     end
     run_cached()
@@ -670,7 +679,7 @@ mktempdir() do tmp
 
     result = Iduna.EPLI.epli_score(input, joinpath(tmp, "self"), copy_aligner;
         score_fn,
-        normalization_fn = Iduna.EPLI.self_reference_normalization,
+        normalization = :self_reference,
         sample_count = 2,
         sample_fraction = 1.0,
         sample_seed = 9,

@@ -14,6 +14,14 @@ struct CustomRawScore{V} <: Iduna.EPLI.ScoreResult
 end
 Iduna.EPLI.raw_score(score::CustomRawScore) = score.value
 
+struct CountedRawScore <: Iduna.EPLI.ScoreResult
+    reads::Base.RefValue{Int}
+end
+function Iduna.EPLI.raw_score(score::CountedRawScore)
+    score.reads[] += 1
+    return -0.0f0
+end
+
 struct CustomCountScore{C, D} <: Iduna.EPLI.ScoreResult
     value::Float64
     evidence::C

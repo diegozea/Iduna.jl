@@ -33,6 +33,10 @@
         @test Base.ispublic(Iduna.EPLI, name)
         @test !Base.isexported(Iduna.EPLI, name)
     end
+    for name in (:comparable_positions_normalization, :self_reference_normalization,
+        :no_normalization, :_comparable_positions_normalization, :_self_reference_normalization)
+        @test !Base.ispublic(Iduna.EPLI, name)
+    end
     @test isdefined(Iduna.EPLI, :mafft_aligner)
     @test isdefined(Iduna.EPLI, :clustalo_aligner)
     @test isdefined(Iduna.EPLI, :famsa_aligner)

@@ -79,5 +79,5 @@ function compute_identity_against_reference(reference_fasta::AbstractString,
         label::AbstractString = "seed")
     score = EPLI.hhsuite_identity_score(reference_fasta, sample_fasta;
         logs_dir, label)
-    return EPLI.comparable_positions_normalization(score).normalized_score
+    return EPLI._comparable_positions_normalization(score).normalized_score
 end

@@ -212,7 +212,7 @@ function _score_pid_samples(target::ResolvedTarget,
         overwrite::Bool = false,
         thoraxe_fn::Function = ThorAxe.thoraxe,
         score_fn = EPLI.hhsuite_identity_score,
-        normalization_fn = EPLI.comparable_positions_normalization,
+        normalization = :comparable_positions,
         progress_output::IO = stderr,
         progress_enabled::Bool = _terminal_progress_enabled(progress_output))
     sample_total = Int(sample_count)
@@ -227,7 +227,7 @@ function _score_pid_samples(target::ResolvedTarget,
     isempty(sample_specs) && error("No PID sample scores were computed for PID $(pid).")
     return EPLI._score_alignment_samples(candidate.fasta_path, sample_specs;
         score_fn,
-        normalization_fn,
+        normalizer = EPLI._normalizer(normalization),
         scores_path = _pid_scores_path(workdir, pid),
         logs_dir = joinpath(_thoraxe_logs_dir(workdir), format_pid_dir(pid)),
         overwrite,
@@ -247,7 +247,7 @@ function _score_validated_pid_candidate(target::ResolvedTarget,
         overwrite::Bool = false,
         thoraxe_fn::Function = ThorAxe.thoraxe,
         score_fn = EPLI.hhsuite_identity_score,
-        normalization_fn = EPLI.comparable_positions_normalization)
+        normalization = :comparable_positions)
     candidate = record.candidate
     validation = record.validation
     pid = record.pid
@@ -271,7 +271,7 @@ function _score_validated_pid_candidate(target::ResolvedTarget,
         overwrite,
         thoraxe_fn,
         score_fn,
-        normalization_fn)
+        normalization)
     return _candidate_summary_row(
         target, candidate, pid, pid_order, validation;
         epli = scored.epli,
@@ -296,7 +296,7 @@ function _score_pid_candidates(target::ResolvedTarget,
         overwrite::Bool,
         thoraxe_fn::Function = ThorAxe.thoraxe,
         score_fn = EPLI.hhsuite_identity_score,
-        normalization_fn = EPLI.comparable_positions_normalization)
+        normalization = :comparable_positions)
     sampling_strategy = metadata.sampling_strategy
     candidate_records = NamedTuple[]
     for (pid_order, pid) in enumerate(Float64.(pid_thresholds))
@@ -322,7 +322,7 @@ function _score_pid_candidates(target::ResolvedTarget,
                 overwrite,
                 thoraxe_fn,
                 score_fn,
-                normalization_fn)
+                normalization)
             for record in candidate_records]
 end
 

@@ -429,7 +429,7 @@ mktempdir() do tmp
         scoring_target, scoring_input, tmp, [sampled_pid], sampled_metadata;
         thoraxe_fn = sampled_thoraxe,
         score_fn = (args...; kwargs...) -> Iduna.EPLI.RawScore(-2),
-        normalization_fn = Iduna.EPLI.no_normalization))
+        normalization = :none))
     @test unknown_row.epli == -2
     @test unknown_row.no_comparable_samples == 0
     @test unknown_row.samples_without_identity_counts == 1
@@ -438,7 +438,7 @@ mktempdir() do tmp
         overwrite = false, thoraxe_fn = common_thoraxe,
         score_fn = (
             args...; kwargs...) -> Iduna.EPLI.IdentityCounts(0, 0),
-        normalization_fn = Iduna.EPLI.no_normalization)
+        normalization = :none)
     @test all(row -> row.no_comparable_samples == 1, zero_rows)
     @test all(row -> row.samples_without_identity_counts == 0, zero_rows)
     evidence_summary = joinpath(tmp, "evidence_summary.csv")

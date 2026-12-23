@@ -25,12 +25,7 @@ using ..Utils: EPLIScore, _finite_score, _file_sha256, _sample_indices, _sample_
 public ScoreResult, identity_counts, score_diagnostics
 
 export IdentityCounts, RawScore, raw_score,
-       comparable_positions_normalization,
-       epli_score,
-       hhsuite_identity_score,
-       hhsuite_profile_score,
-       no_normalization,
-       self_reference_normalization
+       epli_score, hhsuite_identity_score, hhsuite_profile_score
 
 include("ScoreTypes.jl")
 include("HHsuite.jl")

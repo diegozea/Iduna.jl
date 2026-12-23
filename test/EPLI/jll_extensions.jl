@@ -387,7 +387,7 @@
                     result = Iduna.EPLI.epli_score(input, joinpath(tmp, "$(name)_epli"),
                         copy_wrapper;
                         score_fn = constant_score_callback(3),
-                        normalization_fn = Iduna.EPLI.no_normalization,
+                        normalization = :none,
                         sample_count = 1, sample_fraction = 1.0, sample_seed = 5,
                         aligner_args = arguments, progress_enabled = false)
                     @test isfinite(result.epli.value)
