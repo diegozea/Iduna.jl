@@ -17,6 +17,15 @@ function Base.Float64(value::CountedReal)
     return -0.0
 end
 
+struct TypedTestScore end
+function (::TypedTestScore)(reference, sample; label, kwargs...)
+    Iduna.EPLI.RawScore(label == "reference_self" ? 10 : -2)
+end
+struct TypedTestNormalizer end
+function (::TypedTestNormalizer)(score; reference_score)
+    return 100 * Iduna.EPLI.raw_score(score) / Iduna.EPLI.raw_score(reference_score)
+end
+
 struct TestDiagnostics
     e_value::Float64
     note::Symbol
