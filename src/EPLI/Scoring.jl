@@ -1,18 +1,16 @@
-_function_label(fn) = string(fn)
-
 # Sample Scoring
 # --------------
 
-function _score_field(score, name::Symbol)
-    name in keys(score) || return missing
-    return getfield(score, name)
+function _optional_score_field(metadata, name::Symbol)
+    hasproperty(metadata, name) || return missing
+    return getproperty(metadata, name)
 end
 
 function _score_sample(spec,
         reference_msa_fasta::AbstractString,
         reference_score;
-        score_fn::Function,
-        normalization_fn::Function,
+        score_fn,
+        normalizer,
         logs_dir::Union{Nothing, AbstractString},
         overwrite::Bool)
     build_sample_msa = spec.build_sample_msa
@@ -21,8 +19,19 @@ function _score_sample(spec,
         error("Sample MSA FASTA is missing: $(sample_msa_fasta).")
     score = score_fn(reference_msa_fasta, sample_msa_fasta;
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
-        label = spec.sample_label)
-    normalized = _normalization_result(normalization_fn(score; reference_score))
+        label = spec.sample_label)::_Score
+    raw = raw_score(score)
+    if normalizer === nothing
+        value, divisor = raw, missing
+    else
+        (; value, divisor) = normalizer(score; reference_score)::NormalizedScore
+    end
+    metadata = score.metadata
+    matched_positions, comparable_positions = if score isa IdentityCounts
+        score.matched_positions, score.comparable_positions
+    else
+        missing, missing
+    end
     n_reference = spec.n_sequences_reference
     n_sample = spec.n_sequences_sample === nothing ?
                nsequences(read_file(sample_msa_fasta, FASTA)) :
@@ -30,71 +39,31 @@ function _score_sample(spec,
     return (;
         sample = spec.sample,
         sample_label = spec.sample_label,
-        raw_score = Float64(score.raw_score),
-        normalization_score = normalized.normalization_score,
-        normalized_score = normalized.normalized_score,
-        epli_component = normalized.normalized_score,
+        raw_score = raw,
+        normalization_score = divisor,
+        normalized_score = value,
+        epli_component = value,
+        # Unknown counts are distinct from a measured absence of comparable positions.
+        no_comparable_positions = iszero(comparable_positions),
         n_sequences_reference = n_reference,
         n_sequences_sample = n_sample,
         reference_msa_fasta,
         sample_msa_fasta,
-        matched_positions = _score_field(score, :matched_positions),
-        comparable_positions = _score_field(score, :comparable_positions),
-        hhalign_score = _score_field(score, :hhalign_score),
-        probability = _score_field(score, :probability),
-        e_value = _score_field(score, :e_value))
+        matched_positions,
+        comparable_positions,
+        hhalign_score = _optional_score_field(metadata, :hhalign_score),
+        probability = _optional_score_field(metadata, :probability),
+        e_value = _optional_score_field(metadata, :e_value))
 end
 
 function _reference_self_score(reference_msa_fasta::AbstractString,
         compute_reference_self_score::Bool;
-        score_fn::Function,
+        score_fn,
         logs_dir::Union{Nothing, AbstractString})
     compute_reference_self_score || return nothing
     return score_fn(reference_msa_fasta, reference_msa_fasta;
         logs_dir = logs_dir === nothing ? nothing : joinpath(logs_dir, "hhalign"),
-        label = "reference_self")
-end
-
-function _score_sample_specs!(rows::AbstractVector,
-        sample_specs::AbstractVector,
-        reference_msa_fasta::AbstractString,
-        reference_score;
-        score_fn::Function,
-        normalization_fn::Function,
-        logs_dir::Union{Nothing, AbstractString},
-        overwrite::Bool,
-        parallel::Bool,
-        progress_desc::AbstractString,
-        progress_output::IO,
-        progress_enabled::Bool)
-    run_in_parallel = parallel && length(sample_specs) > 1 && Threads.threadpoolsize() > 1
-    progress = ProgressMeter.Progress(length(sample_specs);
-        desc = progress_desc,
-        output = progress_output,
-        enabled = progress_enabled)
-    ProgressMeter.update!(progress, 0; force = true)
-    progress_lock = ReentrantLock()
-    function advance_progress!()
-        lock(progress_lock) do
-            ProgressMeter.next!(progress)
-        end
-        return nothing
-    end
-    if run_in_parallel
-        # Each thread fills a different row; only the progress display is shared.
-        Threads.@threads :greedy for idx in eachindex(sample_specs)
-            rows[idx] = _score_sample(sample_specs[idx], reference_msa_fasta,
-                reference_score; score_fn, normalization_fn, logs_dir, overwrite)
-            advance_progress!()
-        end
-    else
-        for idx in eachindex(sample_specs)
-            rows[idx] = _score_sample(sample_specs[idx], reference_msa_fasta,
-                reference_score; score_fn, normalization_fn, logs_dir, overwrite)
-            advance_progress!()
-        end
-    end
-    return rows
+        label = "reference_self")::_Score
 end
 
 # Alignment Sample Summaries
@@ -102,13 +71,13 @@ end
 
 function _score_alignment_samples(reference_msa_fasta::AbstractString,
         sample_specs::AbstractVector;
-        score_fn::Function = hhsuite_identity_score,
-        normalization_fn::Function = comparable_positions_normalization,
+        score_fn = hhsuite_identity_score,
+        normalizer = _comparable_positions_normalization,
         scores_path::Union{Nothing, AbstractString} = nothing,
         logs_dir::Union{Nothing, AbstractString} = nothing,
         overwrite::Bool = false,
-        compute_reference_self_score::Bool = normalization_fn ===
-                                             self_reference_normalization,
+        compute_reference_self_score::Bool = normalizer ===
+                                             _self_reference_normalization,
         progress_desc::AbstractString = "Scoring EPLI samples: ",
         progress_output::IO = stderr,
         progress_enabled::Bool = _terminal_progress_enabled(progress_output),
@@ -117,25 +86,40 @@ function _score_alignment_samples(reference_msa_fasta::AbstractString,
     reference_score = _reference_self_score(
         reference_msa_fasta, compute_reference_self_score;
         score_fn, logs_dir)
-    rows = Vector{Union{Nothing, NamedTuple}}(nothing, length(sample_specs))
-    _score_sample_specs!(rows, sample_specs, reference_msa_fasta, reference_score;
-        score_fn,
-        normalization_fn,
-        logs_dir,
-        overwrite,
-        parallel,
-        progress_desc,
-        progress_output,
-        progress_enabled)
-    score_rows = [row for row in rows if row !== nothing]
-    isempty(score_rows) && error("No sample scores were computed.")
+
+    rows = Vector{NamedTuple}(undef, length(sample_specs))
+    run_in_parallel = parallel && length(sample_specs) > 1 && Threads.threadpoolsize() > 1
+    progress = ProgressMeter.Progress(length(sample_specs);
+        desc = progress_desc,
+        output = progress_output,
+        enabled = progress_enabled)
+    ProgressMeter.update!(progress, 0; force = true)
+    progress_lock = ReentrantLock()
+    function score_sample!(idx)
+        rows[idx] = _score_sample(sample_specs[idx], reference_msa_fasta,
+            reference_score; score_fn, normalizer, logs_dir, overwrite)
+        @lock progress_lock ProgressMeter.next!(progress)
+    end
+    if run_in_parallel
+        # Each thread fills a different row. Only the progress display is shared.
+        Threads.@threads :greedy for idx in eachindex(sample_specs)
+            score_sample!(idx)
+        end
+    else
+        foreach(score_sample!, eachindex(sample_specs))
+    end
+
+    epli = EPLIScore(median([row.epli_component for row in rows]))
     if scores_path !== nothing
         mkpath(dirname(scores_path))
-        CSV.write(scores_path, DataFrame(score_rows))
+        CSV.write(scores_path, DataFrame(rows))
     end
     return (;
-        rows = score_rows,
-        epli = median([row.epli_component for row in score_rows]),
+        rows,
+        no_comparable_samples = count(row -> row.no_comparable_positions === true, rows),
+        samples_without_identity_counts = count(
+            row -> ismissing(row.no_comparable_positions), rows),
+        epli,
         reference_score,
         scores_path)
 end
@@ -154,37 +138,69 @@ Compute EPLI for an aligner over sequence-row subsamples.
   MIToS MSA used as a source of sequences. MIToS inputs are ungapped before EPLI
   samples rows and runs the aligner.
 - `workdir::AbstractString`: output directory for inputs, MSAs, logs, and tables.
-- `aligner_fn::Function`: callable that writes an aligned FASTA from an input FASTA.
+- `aligner_fn::Function`: function that writes an aligned FASTA from an input FASTA.
   It must accept `logs_dir`, `run_label`, and `aligner_args` keywords.
 
 # Keywords
 
 - `score_fn = hhsuite_identity_score`: pairwise profile score function.
-- `normalization_fn = comparable_positions_normalization`: score normalization.
+- `normalization = :comparable_positions`: choose how each score enters the median.
+  The default gives the percentage of matches and requires `IdentityCounts`.
+  Use `:self_reference` for a percentage of the nonzero reference self score,
+  `:none` to keep the raw value, or pass a custom callable.
+- `compute_reference_self_score`: compare the reference alignment with itself once
+  and pass the result to the normalizer. Defaults to `true` for `:self_reference`
+  and `false` otherwise.
 - `aligner_args::Cmd = Cmd(String[])`: extra command arguments passed to `aligner_fn`.
 - `sample_count::Integer = 45`: number of sequence-row samples.
 - `sample_fraction::Real = 0.8`: fraction of non-reference rows per sample.
 - `sample_seed = nothing`: random seed; `nothing` records a generated seed.
 - `reference_sequence = nothing`: reference sequence name, or first row when `nothing`.
 - `overwrite::Bool = false`: rebuild existing output files.
+
+# Returns
+
+A named tuple with the validated `result.epli::EPLIScore`, per-sample `result.rows`,
+and the CSV paths `result.scores_path` and `result.summary_path`. Use
+`Iduna.epli_value(result)` to read the score as a `Float64`.
+
+# Custom functions
+
+`score_fn(reference_path, sample_path; logs_dir, label)` receives two aligned FASTA
+paths, an optional log directory and a label for the comparison. It must return
+`IdentityCounts(matched, comparable)` or `RawScore(value)` for every comparison,
+including the reference self score. For `RawScore`, choose `:none`,
+`:self_reference` or a custom normalizer. Both constructors accept optional
+`metadata`.
+
+With `normalization=f`, Iduna calls `f(score; reference_score)` with the original
+score and the reference self score, or `nothing` when it was not requested.
+Return `NormalizedScore(value)` or `NormalizedScore(value; divisor=d)`.
+Iduna uses `value` in the median and records `d` in `joinpath(workdir, "scores.csv")`.
+
+Scores and supplied divisors must convert to finite `Float64` values. The default
+percentage lies between 0 and 100. A raw score or a percentage of a reference
+score can lie outside this range. An invalid sample or reference score stops the
+run before Iduna writes the score tables. Failures in parallel tasks are reported
+as task errors.
 """
 function epli_score(
         input::Union{AbstractString, AbstractMultipleSequenceAlignment,
             AbstractSequence, AbstractVector{<:AbstractSequence}},
         workdir::AbstractString,
         aligner_fn::Function;
-        score_fn::Function = hhsuite_identity_score,
-        normalization_fn::Function = comparable_positions_normalization,
+        score_fn = hhsuite_identity_score,
+        normalization = :comparable_positions,
         aligner_args::Cmd = Cmd(String[]),
         sample_count::Integer = 45,
         sample_fraction::Real = 0.8,
         sample_seed::Union{Nothing, Integer} = nothing,
         reference_sequence = nothing,
         overwrite::Bool = false,
-        compute_reference_self_score::Bool = normalization_fn ===
-                                             self_reference_normalization,
+        compute_reference_self_score::Bool = normalization === :self_reference,
         progress_output::IO = stderr,
         progress_enabled::Bool = _terminal_progress_enabled(progress_output))
+    normalizer = _normalizer(normalization)
     input_source = input isa AbstractString ? "fasta" :
                    input isa AbstractMultipleSequenceAlignment ? "mitos_msa" :
                    input isa AbstractSequence ? "mitos_sequence" : "mitos_sequences"
@@ -231,7 +247,7 @@ function epli_score(
     end
     scored = _score_alignment_samples(reference_msa, sample_specs;
         score_fn,
-        normalization_fn,
+        normalizer,
         scores_path,
         logs_dir,
         overwrite,
@@ -240,13 +256,15 @@ function epli_score(
         progress_output,
         progress_enabled)
     summary = (;
-        epli = scored.epli,
+        epli = scored.epli.value,
         n_samples = length(scored.rows),
+        no_comparable_samples = scored.no_comparable_samples,
+        samples_without_identity_counts = scored.samples_without_identity_counts,
         sample_count = Int(sample_count),
         sample_fraction = Float64(sample_fraction),
         sample_seed = seed,
-        score_function = _function_label(score_fn),
-        normalization_function = _function_label(normalization_fn),
+        score_function = string(score_fn),
+        normalization_function = string(normalization),
         aligner_args = string(aligner_args),
         input_source,
         input_fasta,
@@ -258,5 +276,6 @@ function epli_score(
             workdir = String(workdir),
             summary_path,
             rows = scored.rows,
+            epli = scored.epli,
             reference_score = scored.reference_score))
 end

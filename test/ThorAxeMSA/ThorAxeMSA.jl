@@ -1,5 +1,6 @@
 @testset "ThorAxeMSA" begin
     include("fixtures.jl")
+    include("seed_selection.jl")
     include("transcript_assembly_validation.jl")
     include("sampling_inputs.jl")
     include("transcript_query_cache.jl")

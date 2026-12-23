@@ -211,8 +211,8 @@ function _score_pid_samples(target::ResolvedTarget,
         sample_count::Integer,
         overwrite::Bool = false,
         thoraxe_fn::Function = ThorAxe.thoraxe,
-        score_fn::Function = EPLI.hhsuite_identity_score,
-        normalization_fn::Function = EPLI.comparable_positions_normalization,
+        score_fn = EPLI.hhsuite_identity_score,
+        normalization = :comparable_positions,
         progress_output::IO = stderr,
         progress_enabled::Bool = _terminal_progress_enabled(progress_output))
     sample_total = Int(sample_count)
@@ -227,7 +227,7 @@ function _score_pid_samples(target::ResolvedTarget,
     isempty(sample_specs) && error("No PID sample scores were computed for PID $(pid).")
     return EPLI._score_alignment_samples(candidate.fasta_path, sample_specs;
         score_fn,
-        normalization_fn,
+        normalizer = EPLI._normalizer(normalization),
         scores_path = _pid_scores_path(workdir, pid),
         logs_dir = joinpath(_thoraxe_logs_dir(workdir), format_pid_dir(pid)),
         overwrite,
@@ -246,8 +246,8 @@ function _score_validated_pid_candidate(target::ResolvedTarget,
         metadata,
         overwrite::Bool = false,
         thoraxe_fn::Function = ThorAxe.thoraxe,
-        score_fn::Function = EPLI.hhsuite_identity_score,
-        normalization_fn::Function = EPLI.comparable_positions_normalization)
+        score_fn = EPLI.hhsuite_identity_score,
+        normalization = :comparable_positions)
     candidate = record.candidate
     validation = record.validation
     pid = record.pid
@@ -271,11 +271,13 @@ function _score_validated_pid_candidate(target::ResolvedTarget,
         overwrite,
         thoraxe_fn,
         score_fn,
-        normalization_fn)
+        normalization)
     return _candidate_summary_row(
         target, candidate, pid, pid_order, validation;
         epli = scored.epli,
         n_samples = length(scored.rows),
+        no_comparable_samples = scored.no_comparable_samples,
+        samples_without_identity_counts = scored.samples_without_identity_counts,
         sample_count,
         sample_fraction,
         sample_seed,
@@ -293,8 +295,8 @@ function _score_pid_candidates(target::ResolvedTarget,
         sample_seed::UInt64,
         overwrite::Bool,
         thoraxe_fn::Function = ThorAxe.thoraxe,
-        score_fn::Function = EPLI.hhsuite_identity_score,
-        normalization_fn::Function = EPLI.comparable_positions_normalization)
+        score_fn = EPLI.hhsuite_identity_score,
+        normalization = :comparable_positions)
     sampling_strategy = metadata.sampling_strategy
     candidate_records = NamedTuple[]
     for (pid_order, pid) in enumerate(Float64.(pid_thresholds))
@@ -320,7 +322,7 @@ function _score_pid_candidates(target::ResolvedTarget,
                 overwrite,
                 thoraxe_fn,
                 score_fn,
-                normalization_fn)
+                normalization)
             for record in candidate_records]
 end
 
@@ -375,8 +377,7 @@ Run or reuse the ThorAxe input and MSA stages for one resolved target.
   dataset.
 - `transcript_query_retries::Integer = 2`: number of transcript-query attempts.
 - `pid_sample_count::Integer = 45`: number of species samples per PID candidate.
-  `0` disables sampling-based seed selection and carries every eligible PID
-  candidate forward.
+  At `0`, Iduna skips EPLI calculation and ranking and keeps every eligible candidate.
 - `pid_sample_fraction::Real = 0.8`: fraction of non-reference species per sample.
   Must be greater than `0` and at most `1`.
 - `pid_sample_seed = nothing`: random seed for reproducible PID sampling. When

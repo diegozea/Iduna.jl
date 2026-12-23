@@ -71,8 +71,7 @@ selected seeds, validation statistics, warnings, and status.
   reuse. When `nothing`, Iduna runs transcript-query to build the input bundle.
 - `transcript_query_retries::Integer = 2`: number of transcript-query attempts.
 - `pid_sample_count::Integer = 45`: number of species samples per PID candidate.
-  `0` disables sampling-based seed selection and carries every eligible PID
-  candidate forward.
+  At `0`, Iduna skips EPLI calculation and ranking and keeps every eligible candidate.
 - `pid_sample_fraction::Real = 0.8`: fraction of non-reference species per sample.
   Must be greater than `0` and at most `1`.
 - `pid_sample_seed = nothing`: random seed for reproducible PID sampling. When
@@ -737,7 +736,6 @@ _maybe_int_result(value) = value === nothing ? nothing : Int(value)
 _maybe_float_result(value) = value === nothing ? nothing : Float64(value)
 _maybe_bool_result(value) = value === nothing ? nothing : Bool(value)
 _maybe_string_result(value) = value === nothing ? nothing : String(value)
-_missing_or_float_result(value) = value === nothing ? missing : Float64(value)
 
 function _target_from_result_summary(summary, data, workdir::AbstractString)
     input_id = String(get(data, "input_id", get(summary, "input_id", "")))
@@ -784,11 +782,21 @@ function _load_result_target(summary, workdir::AbstractString)
     end
 end
 
+function _result_seed_number(value, name)
+    # JSON booleans are distinct from numbers, even though Bool <: Real in Julia.
+    value isa Real && !(value isa Bool) ||
+        throw(ArgumentError("$name in result.json must be a number."))
+    return value
+end
+
 function _load_result_seed_record(data, workdir::AbstractString)
     data isa AbstractDict || error("ThorAxe seed record is not an object.")
+    score = get(data, "epli", nothing)
+    reason = get(data, "missing_epli_reason", score === nothing ? "not_recorded" : nothing)
     return Utils.SeedSelection(;
-        pid = Float64(data["pid"]),
-        epli = _missing_or_float_result(get(data, "epli", nothing)),
+        pid = _result_seed_number(data["pid"], "PID"),
+        epli = score === nothing ? nothing : _result_seed_number(score, "EPLI"),
+        missing_epli_reason = reason === nothing ? nothing : Symbol(reason),
         stockholm_path = String(data["stockholm_path"]),
         fasta_path = get(data, "fasta_path", nothing) === nothing ? nothing :
                      String(data["fasta_path"]),
@@ -914,8 +922,7 @@ function _load_result_expansions(summary, target::Utils.ResolvedTarget,
     expansions = Union{Missing, Utils.ExpansionResult}[_load_result_expansion_at_index(
                                                            expansion_data, target,
                                                            seed, workdir, index)
-                                                       for (index, seed) in
-                                                           pairs(thoraxe.seeds)]
+                                                       for (index, seed) in pairs(thoraxe.seeds)]
     _warn_extra_expansion_summaries(expansion_data, thoraxe.seeds, workdir)
     return expansions
 end

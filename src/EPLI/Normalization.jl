@@ -1,54 +1,35 @@
-"""
-    comparable_positions_normalization(score; reference_score=nothing)
-
-Normalize an HHsuite identity score as `100 * matched_positions / comparable_positions`.
-"""
-function comparable_positions_normalization(score; reference_score = nothing)
-    comparable = Int(score.comparable_positions)
-    comparable == 0 && return (; normalized_score = 0.0, normalization_score = 0.0)
-    return (;
-        normalized_score = 100 * Float64(score.matched_positions) / comparable,
-        normalization_score = Float64(comparable))
+# Resolve once per run. With :none each sample reuses its validated raw value.
+function _normalizer(method)
+    method === :comparable_positions && return _comparable_positions_normalization
+    method === :self_reference && return _self_reference_normalization
+    method === :none && return nothing
+    if method isa Union{Symbol, AbstractString, Nothing}
+        throw(ArgumentError("Use :comparable_positions, :self_reference, :none " *
+                            "or a callable for normalization."))
+    end
+    return method
 end
 
-"""
-    self_reference_normalization(score; reference_score)
+# Both callers handle zero divisors first. Even 100 * 0.69 / 0.69 rounds above 100.
+function _percentage_result(numerator::Float64, denominator::Float64)
+    percent = numerator == denominator ? 100.0 : 100 * numerator / denominator
+    return NormalizedScore(percent; divisor = denominator)
+end
 
-Normalize a score by the raw score obtained from aligning the reference MSA to itself.
-"""
-function self_reference_normalization(score; reference_score = nothing)
+function _comparable_positions_normalization(counts::IdentityCounts;
+        reference_score::Union{Nothing, _Score} = nothing)
+    comparable = counts.comparable_positions
+    comparable == 0 && return NormalizedScore(0.0; divisor = 0.0)
+    return _percentage_result(raw_score(counts), Float64(comparable))
+end
+
+function _self_reference_normalization(score::_Score;
+        reference_score::Union{Nothing, _Score} = nothing)
     reference_score === nothing &&
-        error("self_reference_normalization requires a reference self score.")
-    denominator = Float64(reference_score.raw_score)
+        error("Normalization with :self_reference requires a reference self score.")
+    numerator = raw_score(score)
+    denominator = raw_score(reference_score)
     denominator == 0.0 &&
         error("Cannot use self-reference normalization when the reference self score is zero.")
-    return (;
-        normalized_score = 100 * Float64(score.raw_score) / denominator,
-        normalization_score = denominator)
-end
-
-"""
-    no_normalization(score; reference_score=nothing)
-
-Use `score.raw_score` directly as the EPLI component.
-"""
-function no_normalization(score; reference_score = nothing)
-    return (;
-        normalized_score = Float64(score.raw_score),
-        normalization_score = missing)
-end
-
-function _normalization_result(value)
-    if value isa Real
-        return (; normalized_score = Float64(value), normalization_score = missing)
-    elseif value isa NamedTuple
-        :normalized_score in keys(value) ||
-            error("Normalization functions that return a named tuple must include `normalized_score`.")
-        normalization_score = :normalization_score in keys(value) ?
-                              value.normalization_score : missing
-        return (;
-            normalized_score = Float64(value.normalized_score),
-            normalization_score)
-    end
-    error("Normalization function must return a real number or a named tuple.")
+    return _percentage_result(numerator, denominator)
 end

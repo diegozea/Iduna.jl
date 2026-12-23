@@ -212,7 +212,7 @@ mktempdir() do tmp
         "80.0,3,true,60.0,30,pid80.sto,pid80.fa\n")
     seed = Iduna.ThorAxeMSA.select_best_seed(summary)
     @test seed.pid == 10.0
-    @test seed.epli == 70.0
+    @test seed.epli.value == 70.0
     @test seed.workdir == abspath(tmp)
 
     write(summary,

@@ -1,74 +1,139 @@
 # HHsuite Alignment Parsing
 # -------------------------
 
-function _hhsuite_query_indices(seq::AbstractString, start::Integer, stop::Integer)
+function _hhsuite_residue_indices(seq::AbstractString, start::Integer, stop::Integer)
+    start >= 1 ||
+        throw(ArgumentError("HHsuite residue positions must start at 1 or later."))
     indices = Int[]
-    current = Int(start)
+    current = Int(start) - 1
     for residue in seq
-        if residue == '-'
+        if residue in ('-', '.')
             push!(indices, 0)
         else
-            push!(indices, current)
             current += 1
+            push!(indices, current)
         end
     end
-    current - 1 == stop || error("Could not parse HHsuite alignment positions.")
+    0 <= stop == current ||
+        throw(ArgumentError("HHsuite residue positions disagree with the aligned sequence."))
     return indices
 end
 
-function _parse_hhsuite_query_segment(line::AbstractString)
-    m = match(r"\S+\s+(\d+)\s+(\S+)\s+(\d+)", line)
+function _parse_hhsuite_sequence_row(line::AbstractString)
+    # HH-suite 3.3 PrintHHR prints the full length in parentheses after the stop.
+    m = match(r"^[QT]\s+\S+\s+(\d+)\s+([A-Za-z.~-]+)\s+(\d+)(?:\s+\((\d+)\))?\s*$", line)
     m === nothing && return nothing
 
     start = parse(Int, m.captures[1])
     seq = m.captures[2]
     stop = parse(Int, m.captures[3])
+    total = m.captures[4]
+    total === nothing || stop <= parse(Int, total) ||
+        throw(ArgumentError("HHsuite residue positions exceed the reported length."))
+    # PrintHHR uses %4i for coordinates, but keeps the comparison row fixed when
+    # a coordinate needs more digits. Its symbols still begin at the original column.
+    comparison_start = m.offsets[2] - max(0, ndigits(start) - 4)
     return (;
-        cols = findfirst(seq, line),
-        indices = _hhsuite_query_indices(seq, start, stop))
+        cols = comparison_start:(comparison_start + ncodeunits(seq) - 1),
+        indices = _hhsuite_residue_indices(seq, start, stop))
 end
 
-function _append_hhsuite_code_line!(positions, codes, line::AbstractString, cols, indices)
-    occursin(r"^\s", line) || return nothing
-    isempty(indices) && return nothing
-    (cols === nothing || isempty(cols)) && return nothing
-    append!(positions, indices)
-    append!(codes, collect(line[cols]))
-    return nothing
-end
-
-function _get_codes(output::AbstractString)
-    in_alignment = false
-    query_line = true
-    cols = 1:0
-    indices = Int[]
-    positions = Int[]
-    codes = Char[]
-    for line in split(output, '\n')
-        if startswith(line, "Probab=")
-            in_alignment = true
+function _validated_hhsuite_sequence(lines, side, label)
+    first_sequence = nothing
+    for line in lines
+        startswith(line, side) ||
+            throw(ArgumentError("Unexpected row in HHsuite $(label) alignment: $(line)"))
+        # Secondary-structure annotations have no residue coordinates. A malformed
+        # sequence row must not be skipped in favour of another sequence or consensus.
+        occursin(r"^[QT]\s+(?:ss_pred|ss_conf|ss_dssp|sa_dssp)\S*\s+\S+\s*$", line) &&
             continue
-        end
-        in_alignment || continue
-        isempty(line) && continue
-        # HHalign prints one query row followed by rows of symbols for each block.
-        if query_line
-            parsed = _parse_hhsuite_query_segment(line)
-            if parsed !== nothing
-                cols = parsed.cols
-                indices = parsed.indices
-            end
-            query_line = false
-        elseif startswith(line, "Confidence")
-            query_line = true
-        else
-            _append_hhsuite_code_line!(positions, codes, line, cols, indices)
+        parsed = _parse_hhsuite_sequence_row(line)
+        parsed === nothing &&
+            throw(ArgumentError("Malformed HHsuite $(label) sequence row: $(line)"))
+        if first_sequence === nothing
+            first_sequence = parsed
+        elseif length(parsed.indices) != length(first_sequence.indices)
+            throw(ArgumentError("HHsuite $(label) sequence rows have different alignment widths."))
         end
     end
-    return positions, codes
+    first_sequence === nothing &&
+        throw(ArgumentError("HHsuite alignment has no recognized $(label) sequence row."))
+    return first_sequence
 end
 
-function _identity_counts_from_codes(positions::Vector{Int}, codes::Vector{Char})
+function _hhsuite_comparison(line, cols)
+    ncodeunits(line) >= last(cols) ||
+        throw(ArgumentError("HHsuite comparison row is malformed or truncated."))
+    # Check the whole line before slicing so a shifted symbol cannot be discarded.
+    for (col, symbol) in pairs(line)
+        symbol == ' ' && continue
+        col in cols && symbol in "|+.-=" ||
+            throw(ArgumentError("Invalid HHsuite comparison symbol at column $col."))
+    end
+    return line[cols]
+end
+
+# FullAlignment::PrintHHR writes query rows, one comparison row, then target rows.
+# https://github.com/soedinglab/hh-suite/blob/v3.3.0/src/hhfullalignment.cpp#L209-L385
+function _append_hhsuite_block!(positions, codes, lines)
+    comparison = findfirst(!startswith("Q "), lines)
+    comparison === nothing &&
+        throw(ArgumentError("HHsuite alignment requires exactly one comparison row."))
+    @views query = _validated_hhsuite_sequence(lines[1:(comparison - 1)], "Q ", "query")
+    @views target = _validated_hhsuite_sequence(lines[(comparison + 1):end], "T ", "target")
+    length(query.indices) == length(target.indices) ||
+        throw(ArgumentError("HHsuite query and target alignment widths differ."))
+    append!(codes, _hhsuite_comparison(lines[comparison], query.cols))
+    append!(positions, query.indices)
+end
+
+_hhr_header(line) = startswith(line, "Probab=") || occursin(r"^No \d+$", line)
+# A row of spaces is a valid comparison. Only an empty line or Confidence ends a block.
+_hhr_separator(line) = isempty(line) || occursin(r"^Confidence(?: |$)", line)
+
+function _append_hhr_hit!(positions, codes, lines, i)
+    before = length(codes)
+    while i <= length(lines) && !_hhr_header(lines[i])
+        if _hhr_separator(lines[i])
+            i += 1
+            continue
+        end
+        stop = something(findnext(_hhr_separator, lines, i), length(lines) + 1)
+        _append_hhsuite_block!(positions, codes, @view(lines[i:(stop - 1)]))
+        i = stop + 1
+    end
+    length(codes) > before ||
+        throw(ArgumentError("HHsuite hit has no complete alignment block."))
+    return i
+end
+
+function _parse_hhr(output::AbstractString)
+    lines = split(output, r"\r?\n")
+    i = findfirst(_hhr_header, lines)
+    i === nothing && throw(ArgumentError("HHsuite output has no recognized alignment."))
+    positions = Int[]
+    codes = Char[]
+    summary = nothing
+    while i <= length(lines)
+        # A full hit starts with No N and >name. Short reports start at Probab.
+        if startswith(lines[i], "No ")
+            startswith(get(lines, i + 1, ""), ">") ||
+                throw(ArgumentError("HHsuite hit has no description line."))
+            i += 2
+        end
+        startswith(get(lines, i, ""), "Probab=") ||
+            throw(ArgumentError("HHsuite hit has no summary header."))
+        summary === nothing && (summary = _hhalign_summary(lines[i]))
+        i = _append_hhr_hit!(positions, codes, lines, i + 1)
+    end
+    return (; positions, codes, summary)
+end
+
+function _identity_counts_from_codes(positions::Vector{Int}, codes::Vector{Char};
+        metadata = (;))
+    length(positions) == length(codes) ||
+        throw(ArgumentError("HHsuite positions and comparison symbols have different lengths."))
+    all(>=(0), positions) || throw(ArgumentError("HHsuite positions cannot be negative."))
     seen = Dict{Int, Bool}()
     for (pos, code) in zip(positions, codes)
         pos == 0 && continue
@@ -76,24 +141,22 @@ function _identity_counts_from_codes(positions::Vector{Int}, codes::Vector{Char}
         seen[pos] = get(seen, pos, false) || code == '|'
     end
     matched = count(identity, values(seen))
-    return (;
-        matched_positions = matched,
-        comparable_positions = length(seen))
+    return IdentityCounts(matched, length(seen); metadata)
 end
 
 function _parse_hhalign_float(line::AbstractString, key::AbstractString)
-    pattern = Regex("$(key)=([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)")
+    pattern = Regex("(?:^|\\s)$(key)=(\\S+)")
     m = match(pattern, line)
     m === nothing && return missing
-    return parse(Float64, m.captures[1])
+    value = tryparse(Float64, m.captures[1])
+    return value === nothing ? missing : value
 end
 
 function _hhalign_summary(output::AbstractString)
-    lines = split(output, '\n')
-    idx = findfirst(l -> startswith(l, "Probab="), lines)
-    idx === nothing &&
+    m = match(r"^Probab=.*"m, output)
+    m === nothing &&
         return (; probability = missing, e_value = missing, hhalign_score = missing)
-    line = lines[idx]
+    line = m.match
     return (;
         probability = _parse_hhalign_float(line, "Probab"),
         e_value = _parse_hhalign_float(line, "E-value"),
@@ -150,7 +213,7 @@ Compare two MSA FASTA files with HHsuite and return identity-count fields for EP
 
 # Returns
 
-A named tuple with `raw_score`, `matched_positions`, and `comparable_positions`.
+An `IdentityCounts` value with HHalign output in its `metadata` field.
 """
 function hhsuite_identity_score(reference_msa_fasta::AbstractString,
         sample_msa_fasta::AbstractString;
@@ -158,22 +221,17 @@ function hhsuite_identity_score(reference_msa_fasta::AbstractString,
         label::AbstractString = "sample")
     output = _run_hhsuite_alignment(reference_msa_fasta, sample_msa_fasta;
         logs_dir, label)
-    positions, codes = _get_codes(output)
-    counts = _identity_counts_from_codes(positions, codes)
-    summary = _hhalign_summary(output)
-    return merge(summary,
-        (;
-            score_name = "hhsuite_identity_score",
-            raw_score = Float64(counts.matched_positions),
-            matched_positions = counts.matched_positions,
-            comparable_positions = counts.comparable_positions))
+    (; positions, codes, summary) = _parse_hhr(output)
+    metadata = merge(summary, (; score_name = "hhsuite_identity_score"))
+    return _identity_counts_from_codes(positions, codes; metadata)
 end
 
 """
     hhsuite_profile_score(reference_msa_fasta, sample_msa_fasta;
                           logs_dir=nothing, label="sample")
 
-Compare two MSA FASTA files with HHsuite and return the HHalign profile score.
+Return the HHalign profile score as a `RawScore` with optional tool output in
+its `metadata` field.
 """
 function hhsuite_profile_score(reference_msa_fasta::AbstractString,
         sample_msa_fasta::AbstractString;
@@ -184,7 +242,7 @@ function hhsuite_profile_score(reference_msa_fasta::AbstractString,
     summary = _hhalign_summary(output)
     ismissing(summary.hhalign_score) &&
         error("Could not parse HHalign profile score.")
-    return merge(summary, (;
-        score_name = "hhsuite_profile_score",
-        raw_score = Float64(summary.hhalign_score)))
+    return RawScore(summary.hhalign_score;
+        metadata = merge(summary, (;
+            score_name = "hhsuite_profile_score")))
 end

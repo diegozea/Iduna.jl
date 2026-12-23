@@ -123,8 +123,8 @@ and finally the first PID in `pid_thresholds` order. EPLI is the median of
 normalized profile-level scores across the samples. By default Iduna uses 45
 samples, retains 80% of non-reference species per sample, and records a random
 `pid_sample_seed` unless one is supplied.
-Set `pid_sample_count=0` to skip seed selection and carry every eligible PID
-candidate forward. In that mode `result.thoraxe_msa.seeds`,
+Set `pid_sample_count=0` to skip EPLI calculation and ranking. Iduna keeps
+every eligible PID candidate. In that mode `result.thoraxe_msa.seeds`,
 `result.expansions`, and `result.validations` can contain multiple entries.
 `result.expansions` is indexed like `result.thoraxe_msa.seeds` and can contain
 `missing` for an unavailable expansion result; use `pid=` or `index=` with
