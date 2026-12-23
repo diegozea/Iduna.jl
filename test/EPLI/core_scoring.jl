@@ -75,6 +75,59 @@ end
     end
 end
 
+@testset "Normalization keyword" begin
+    E = Iduna.EPLI
+    mktempdir() do tmp
+        input = write_epli_test_input(tmp)
+        reference_calls = Ref(0)
+        function score_fn(args...; label, kwargs...)
+            if label == "reference_self"
+                reference_calls[] += 1
+                return 2
+            end
+            return E.IdentityCounts(3, 4)
+        end
+        function run_sample(name; kwargs...)
+            reference_calls[] = 0
+            return E.epli_score(input, joinpath(tmp, name), copy_aligner;
+                score_fn, sample_count = 2, sample_seed = 1, progress_enabled = false,
+                kwargs...)
+        end
+        default = run_sample("default")
+        @test Iduna.epli_value(default) === 75.0
+        @test default.normalization_function == string(E.comparable_positions_normalization)
+        for (method, fn, expected, divisor) in (
+            (:comparable_positions, E.comparable_positions_normalization, 75.0, 4.0),
+            (:self_reference, E.self_reference_normalization, 150.0, 2.0),
+            (:none, E.no_normalization, 3.0, missing))
+            result = run_sample(string(method); normalization = method)
+            @test reference_calls[] == (method === :self_reference ? 1 : 0)
+            @test Iduna.epli_value(result) === expected
+            @test all(row -> isequal(row.normalization_score, divisor), result.rows)
+            @test result.normalization_function == string(fn)
+            @test only(E.CSV.File(result.summary_path)).normalization_function == string(fn)
+            legacy = run_sample("legacy_$method"; normalization_fn = fn)
+            @test legacy.reference_score === result.reference_score
+            @test legacy.epli === result.epli
+            @test legacy.normalization_function == result.normalization_function
+        end
+
+        custom = run_sample("custom"; normalization = TypedTestNormalizer(),
+            compute_reference_self_score = true)
+        @test reference_calls[] == 1
+        @test Iduna.epli_value(custom) === 150.0
+        @test_throws ErrorException E.epli_score(input, joinpath(tmp, "disabled"),
+            copy_aligner; score_fn, normalization = :self_reference,
+            compute_reference_self_score = false, sample_count = 1, progress_enabled = false)
+
+        for options in ((; normalization = :unknown), (; normalization = "none"),
+            (; normalization = :none, normalization_fn = E.no_normalization))
+            @test_throws ArgumentError run_sample("invalid"; options...)
+            @test !ispath(joinpath(tmp, "invalid"))
+        end
+    end
+end
+
 @testset "Custom score implementations" begin
     E = Iduna.EPLI
     @test isabstracttype(E.ScoreResult)

@@ -172,10 +172,14 @@ Compute EPLI for an aligner over sequence-row subsamples.
 # Keywords
 
 - `score_fn = hhsuite_identity_score`: pairwise profile score function.
-- `normalization_fn = comparable_positions_normalization`: scale each sample score.
+- `normalization`: choose how each score enters the median. Use
+  `:comparable_positions` (default) for the percentage of matches,
+  `:self_reference` for a percentage of the reference self score, or `:none`
+  to keep the raw value. A custom callable is also accepted. Existing calls
+  with `normalization_fn` still work. Supply only one of these keywords.
 - `compute_reference_self_score`: compare the reference alignment with itself once
-  and pass the result to the normalizer. Defaults to `true` for
-  `self_reference_normalization` and `false` otherwise.
+  and pass the result to the normalizer. Defaults to `true` for `:self_reference`
+  and `false` otherwise.
 - `aligner_args::Cmd = Cmd(String[])`: extra command arguments passed to `aligner_fn`.
 - `sample_count::Integer = 45`: number of sequence-row samples.
 - `sample_fraction::Real = 0.8`: fraction of non-reference rows per sample.
@@ -190,15 +194,16 @@ paths, an optional log directory and a label for the comparison. Return
 `IdentityCounts` for the default percentage calculation. For a numerical score,
 return a real number or a `RawScore` and choose a suitable normalizer.
 
-`normalization_fn(score; reference_score)` receives the original score and the
-reference self score, or `nothing` when it was not requested. Return a number or
-a named tuple with `normalized_score` and an optional `normalization_score`
-(the divisor recorded in `scores.csv`).
+With `normalization=f`, Iduna calls `f(score; reference_score)` with the original
+score and the reference self score, or `nothing` when it was not requested.
+Return a number or a named tuple with `normalized_score` and an optional
+`normalization_score` (the divisor recorded in `scores.csv`).
 
-Scores and supplied divisors must convert to finite `Float64` values. Negative
-scores and percentages above 100 are allowed. An invalid sample or reference
-score stops the run before Iduna writes the score tables. Failures in parallel
-tasks are reported as task errors.
+Scores and supplied divisors must convert to finite `Float64` values. The default
+percentage lies between 0 and 100. A raw score or a percentage of a reference
+score can lie outside this range. An invalid sample or reference score stops the
+run before Iduna writes the score tables. Failures in parallel tasks are reported
+as task errors.
 """
 function epli_score(
         input::Union{AbstractString, AbstractMultipleSequenceAlignment,
@@ -206,17 +211,20 @@ function epli_score(
         workdir::AbstractString,
         aligner_fn::Function;
         score_fn = hhsuite_identity_score,
-        normalization_fn = comparable_positions_normalization,
+        normalization = nothing,
+        normalization_fn = nothing,
         aligner_args::Cmd = Cmd(String[]),
         sample_count::Integer = 45,
         sample_fraction::Real = 0.8,
         sample_seed::Union{Nothing, Integer} = nothing,
         reference_sequence = nothing,
         overwrite::Bool = false,
-        compute_reference_self_score::Bool = normalization_fn ===
-                                             self_reference_normalization,
+        compute_reference_self_score::Union{Nothing, Bool} = nothing,
         progress_output::IO = stderr,
         progress_enabled::Bool = _terminal_progress_enabled(progress_output))
+    normalizer = _normalization_function(normalization, normalization_fn)
+    compute_reference = something(compute_reference_self_score,
+        normalizer === self_reference_normalization)
     input_source = input isa AbstractString ? "fasta" :
                    input isa AbstractMultipleSequenceAlignment ? "mitos_msa" :
                    input isa AbstractSequence ? "mitos_sequence" : "mitos_sequences"
@@ -263,11 +271,11 @@ function epli_score(
     end
     scored = _score_alignment_samples(reference_msa, sample_specs;
         score_fn,
-        normalization_fn,
+        normalization_fn = normalizer,
         scores_path,
         logs_dir,
         overwrite,
-        compute_reference_self_score,
+        compute_reference_self_score = compute_reference,
         progress_desc = "Scoring EPLI samples: ",
         progress_output,
         progress_enabled)
@@ -280,7 +288,7 @@ function epli_score(
         sample_fraction = Float64(sample_fraction),
         sample_seed = seed,
         score_function = _function_label(score_fn),
-        normalization_function = _function_label(normalization_fn),
+        normalization_function = _function_label(normalizer),
         aligner_args = string(aligner_args),
         input_source,
         input_fasta,

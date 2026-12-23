@@ -27,6 +27,13 @@ end
     @test E.identity_counts(counts) === counts
     @test ismissing(counts.diagnostics.probability)
     @test E.comparable_positions_normalization(counts).normalized_score == 75
+    if Sys.WORD_SIZE == 64
+        # The intermediate product 100 * n rounds up for this count.
+        n = 422_212_465_065_987
+        perfect = E.comparable_positions_normalization(E.IdentityCounts(n, n))
+        @test perfect.normalized_score === 100.0
+        @test perfect.normalization_score === Float64(n)
+    end
     @test_throws ArgumentError E.comparable_positions_normalization(E.RawScore(1))
     zero = E.comparable_positions_normalization(E.IdentityCounts(0, 0))
     @test zero isa NamedTuple
@@ -42,6 +49,11 @@ end
     end
     @test E.raw_score(E.RawScore(-2)) === -2.0
     @test E.no_normalization(E.RawScore(-2)) === -2.0
+    for value in (0.69, -0.69, floatmax(Float64))
+        equal = E.self_reference_normalization(value; reference_score = value)
+        @test equal.normalized_score === 100.0
+        @test equal.normalization_score === value
+    end
     @test E.self_reference_normalization(E.RawScore(15);
         reference_score = E.RawScore(10)).normalized_score === 150.0
     @test E.self_reference_normalization(E.RawScore(15);

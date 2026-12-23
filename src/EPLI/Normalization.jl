@@ -1,3 +1,25 @@
+# Resolve the public option once so callbacks and saved labels stay unchanged.
+function _normalization_function(normalization, normalization_fn)
+    if normalization !== nothing && normalization_fn !== nothing
+        throw(ArgumentError("Specify only one of normalization and normalization_fn."))
+    end
+    method = something(normalization, normalization_fn, :comparable_positions)
+    method === :comparable_positions && return comparable_positions_normalization
+    method === :self_reference && return self_reference_normalization
+    method === :none && return no_normalization
+    if method isa Union{Symbol, AbstractString}
+        throw(ArgumentError("Use :comparable_positions, :self_reference, :none " *
+                            "or a callable for normalization."))
+    end
+    return method
+end
+
+# Both callers handle zero divisors first. Even 100 * 0.69 / 0.69 rounds above 100.
+function _percentage_result(numerator::Float64, denominator::Float64)
+    percent = numerator == denominator ? 100.0 : 100 * numerator / denominator
+    return _normalization_result(percent, denominator)
+end
+
 """
     comparable_positions_normalization(score; reference_score=nothing)
 
@@ -11,7 +33,7 @@ function comparable_positions_normalization(score::_Score;
     counts === nothing && throw(ArgumentError("This score has no identity counts."))
     comparable = counts.comparable_positions
     comparable == 0 && return _normalization_result(0.0, 0.0)
-    return _normalization_result(100 * Float64(counts.matched_positions) / comparable, comparable)
+    return _percentage_result(Float64(counts.matched_positions), Float64(comparable))
 end
 
 """
@@ -32,7 +54,7 @@ function self_reference_normalization(score::_Score;
     denominator = _finite_score(raw_score(reference_score)::Real, "Reference self score")
     denominator == 0.0 &&
         error("Cannot use self-reference normalization when the reference self score is zero.")
-    return _normalization_result(100 * numerator / denominator, denominator)
+    return _percentage_result(numerator, denominator)
 end
 
 """
