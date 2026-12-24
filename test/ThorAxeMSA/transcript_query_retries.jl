@@ -98,7 +98,7 @@ end
             push!(retried_specieslists,
                 specieslist_index === nothing ? "" : parts[specieslist_index + 1])
             retry_calls[] == 2 &&
-                write_test_ensembl_bundle(joinpath(pwd(), gene_core))
+                write_test_ensembl_bundle(joinpath(command.dir, gene_core))
             nothing
         end
         @test_logs (:warn, r"invalid bundle") match_mode=:any Iduna.ThorAxeMSA._run_transcript_query_with_retries!(
@@ -123,8 +123,8 @@ end
         end
         println("done")
         """
-        live_retry_runner = _command -> Iduna.ThorAxeMSA._run_logged_command(
-            `$(Base.julia_cmd()) --startup-file=no -e $bundle_script`,
+        live_retry_runner = command -> Iduna.ThorAxeMSA._run_logged_command(
+            Cmd(`$(Base.julia_cmd()) --startup-file=no -e $bundle_script`; dir = command.dir),
             stdout_log,
             stderr_log;
             live_stdout = true)

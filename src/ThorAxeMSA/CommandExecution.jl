@@ -1,34 +1,24 @@
 # Command Execution
 # -----------------
 
-const _THORAXE_LOCK = ReentrantLock()
-
-function _with_thoraxe_lock(f::Function)
-    # Conda activation changes global ENV. Hold the lock until the runner and
-    # ThorAxe's environment cleanup both finish, including on failure.
-    return lock(f, _THORAXE_LOCK)
+# Resolve shared dependencies before starting sample workers.
+function _thoraxe_batch()
+    env = ThorAxe.command_env()
+    aligner = ThorAxe.aligner_executable()
+    return (args...; kwargs...) -> ThorAxe.thoraxe(args...; env, aligner, kwargs...)
 end
 
-function _open_logs(f::Function, stdout_path::AbstractString, stderr_path::AbstractString)
-    mkpath(dirname(stdout_path))
-    mkpath(dirname(stderr_path))
-    open(stdout_path, "w") do out_io
-        open(stderr_path, "w") do err_io
-            f(out_io, err_io)
+# Follow the log until the direct child exits. A descendant can keep stdout open.
+function _forward_stdout(process, path)
+    open(path) do io
+        while true
+            done = process_exited(process)
+            write(stderr, io)
+            flush(stderr)
+            done && return
+            sleep(0.1)
         end
     end
-end
-
-function _forward_stdout(input::IO, outputs::IO...)
-    while !eof(input)
-        bytes = readavailable(input)
-        isempty(bytes) && continue
-        for output in outputs
-            write(output, bytes)
-            flush(output)
-        end
-    end
-    return nothing
 end
 
 function _wait_with_progress(process,
@@ -72,22 +62,25 @@ function _run_logged_command(command::Cmd,
         progress_desc::Union{Nothing, AbstractString} = nothing,
         progress_output::IO = stderr,
         progress_enabled::Bool = _terminal_progress_enabled(progress_output))
-    _open_logs(stdout_log, stderr_log) do out_io, err_io
-        out_pipe = Pipe()
-        # When a spinner is shown, keep command output in logs to avoid garbled progress text.
-        show_live_stdout = live_stdout && !(progress_desc !== nothing && progress_enabled)
-        outputs = show_live_stdout ? (out_io, stderr) : (out_io,)
-        stdout_task = @async _forward_stdout(out_pipe, outputs...)
-        process = run(pipeline(command; stdout = out_pipe, stderr = err_io), wait = false)
-        close(out_pipe.in)
-        _wait_with_progress(process, progress_desc;
-            progress_output,
-            progress_enabled)
-        close(out_pipe)
-        wait(stdout_task)
-        success(process) ||
-            error("ThorAxe command failed: $(command). See $(stderr_log).")
+    mkpath(dirname(stdout_log))
+    mkpath(dirname(stderr_log))
+    # Write directly to both files so closing a pipe cannot discard unread output.
+    job = pipeline(command; stdout = stdout_log, stderr = stderr_log)
+    program = basename(first(command.exec))
+    process = try
+        run(job; wait = false)
+    catch err
+        # The original spawn error can include the entire child environment.
+        err isa Base.IOError || rethrow()
+        nothing
     end
+    process === nothing && error("Could not start $program. See $stderr_log.")
+    if live_stdout && !(progress_desc !== nothing && progress_enabled)
+        _forward_stdout(process, stdout_log)
+    end
+    _wait_with_progress(process, progress_desc; progress_output, progress_enabled)
+    success(process) ||
+        error("$program exited with code $(process.exitcode). See $stderr_log.")
     return nothing
 end
 

@@ -132,11 +132,11 @@ every eligible PID candidate. In that mode `result.thoraxe_msa.seeds`,
 
 ## Threads
 
-PID samples can be scheduled on Julia threads. Complete ThorAxe calls run one at
-a time because their Conda wrapper changes the process environment. The lock
-covers command completion and environment restoration; assembly and HHsuite
-scoring can still overlap. This can reduce throughput compared with earlier
-threaded runs, while preserving sample membership and score ordering.
+With multiple Julia threads, ThorAxe can run independent samples in parallel.
+Iduna prepares the Conda environment once per batch. Each process receives a
+copy of the environment variables and writes its own output and logs. Samples
+can finish in any order. The rows in `scores.csv` stay in sample order.
+
 For an installed `iduna` app, set Julia threads with an environment variable:
 
 ```bash
@@ -160,9 +160,8 @@ different: it controls MMseqs2 during the expansion step. Do not put
 `--threads` after the Iduna arguments; it is a Julia runtime flag, not an Iduna
 option.
 
-The lock protects calls made through Iduna. Avoid concurrent direct calls to
-ThorAxe or CondaPkg, or other changes to the process environment or current
-directory, in the same Julia process.
+Use a separate `workdir` for each simultaneous Iduna run so that they do not
+write to the same files.
 
 ## Reusing ThorAxe Input
 
