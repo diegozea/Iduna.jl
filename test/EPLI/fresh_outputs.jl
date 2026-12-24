@@ -27,9 +27,10 @@
             return nothing
         end
         score_fn = (args...; kwargs...) -> Iduna.EPLI.RawScore(5)
+        id = Ref("first")
         score = (; overwrite = false) -> Iduna.EPLI.epli_score(input, workdir, callback;
             score_fn, normalization = :none, overwrite,
-            sample_count = 1, sample_seed = 42, progress_enabled = false)
+            aligner_cache_id = id[], sample_count = 1, sample_seed = 42, progress_enabled = false)
         result = score()
         output = result.reference_msa_fasta
         sample = only(result.rows).sample_msa_fasta
@@ -53,6 +54,16 @@
             @test score().reference_msa_fasta == output
             @test isfile(marker)
         end
+        # A new producer must never certify a previous producer's file.
+        id[] = "second"
+        mode[] = :skip
+        @test_throws ErrorException score()
+        @test !isfile(marker)
+        @test read(output) == before
+        mode[] = :write
+        @test score().reference_msa_fasta == output
+        @test Iduna.EPLI._read_alignment_cache(output)["aligner_cache_id"] == "second"
+
         mode[] = :alternate
         @test score(; overwrite = true).reference_msa_fasta == output
         @test read(output) == before

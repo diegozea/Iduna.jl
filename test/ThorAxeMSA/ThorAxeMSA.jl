@@ -7,6 +7,7 @@
     include("command_and_query_helpers.jl")
     include("metadata_cached_branch_helpers.jl")
     include("species_filtering.jl")
+    include("specieslist_paths.jl")
     include("biomart_filtering.jl")
     include("transcript_query_retries.jl")
     include("cached_msa_reuse.jl")
