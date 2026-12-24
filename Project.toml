@@ -29,7 +29,7 @@ ThorAxe = "cf6a4a95-c6c1-4b3e-818d-24edc886ccb5"
 
 [sources]
 # Remove this review pin and raise the ThorAxe compat floor after ThorAxe.jl#9 ships.
-ThorAxe = {url = "https://github.com/diegozea/ThorAxe.jl.git", rev = "d25c20c8a4ce3d56a67f38f23f8fd0d99aa40c2d"}
+ThorAxe = {url = "https://github.com/diegozea/ThorAxe.jl.git", rev = "967c4caea7d4f6e2925924472bdd6c1d16e9db21"}
 
 [weakdeps]
 ClustalO_jll = "0dad4a17-6433-5fde-a0a0-daebbaba7b50"
