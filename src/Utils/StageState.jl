@@ -237,12 +237,13 @@ function _write_stage_state(stage_dir::AbstractString;
 end
 
 function _stage_manifest_mismatch(state, expected_hash, stage_label)
+    saved_status = get(state, "status", nothing)
     if get(state, "schema_version", nothing) !== _STAGE_STATE_SCHEMA_VERSION ||
-       !(get(state, "status", nothing) in ("running", "done", "failed", "skipped"))
+       !(saved_status in ("running", "unfinished", "done", "failed", "skipped"))
         return (; reusable = false, status = :stale,
             warning = "$(stage_label) state has an unsupported schema or status; rebuilding.")
     end
-    status = Symbol(state["status"])
+    status = Symbol(saved_status)
     if status == :running
         return (;
             reusable = false,

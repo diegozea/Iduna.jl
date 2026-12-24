@@ -32,9 +32,11 @@ import URIs
         write(other, "FGHI")
 
         valid_state = Iduna.Utils.JSON.parse(read(state_path, String))
-        for status in ("failed", "skipped")
+        for status in ("failed", "skipped", "unfinished")
             Iduna.Utils.write_json(state_path, merge(valid_state, Dict("status" => status)))
-            @test !reusable()
+            result = Iduna.Utils._classify_stage_state(stage_dir, identity, (; artifact))
+            @test !result.reusable
+            @test result.status === Symbol(status)
         end
         complete()
         rm(artifact)
