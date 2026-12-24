@@ -132,7 +132,11 @@ every eligible PID candidate. In that mode `result.thoraxe_msa.seeds`,
 
 ## Threads
 
-The repeated ThorAxe runs used for PID sample scoring can run at the same time.
+With multiple Julia threads, ThorAxe can run independent samples in parallel.
+Iduna prepares the Conda environment once per batch. Each process receives a
+copy of the environment variables and writes its own output and logs. Samples
+can finish in any order. The rows in `scores.csv` stay in sample order.
+
 For an installed `iduna` app, set Julia threads with an environment variable:
 
 ```bash
@@ -155,6 +159,9 @@ This affects the ThorAxe sampling step. The app option `--mmseqs-threads` is
 different: it controls MMseqs2 during the expansion step. Do not put
 `--threads` after the Iduna arguments; it is a Julia runtime flag, not an Iduna
 option.
+
+Use a separate `workdir` for each simultaneous Iduna run so that they do not
+write to the same files.
 
 ## Reusing ThorAxe Input
 

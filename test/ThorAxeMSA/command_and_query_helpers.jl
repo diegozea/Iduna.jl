@@ -21,7 +21,7 @@ mktempdir() do tmp
             redirect_stdout(live_stdout_io) do
                 redirect_stderr(live_stderr_io) do
                     Iduna.ThorAxeMSA._run_logged_command(
-                        `sh -c "printf live"`,
+                        `sh -c "printf li; sleep 0.2; printf ve"`,
                         joinpath(tmp, "tee_stdout.log"),
                         joinpath(tmp, "tee_stderr.log");
                         live_stdout = true)
@@ -130,10 +130,21 @@ mktempdir() do tmp
     @test read(held_stdout_log, String) == "held"
     @test isempty(read(held_stderr_log, String))
 
-    @test_throws ErrorException Iduna.ThorAxeMSA._run_logged_command(
-        `sh -c "exit 2"`,
-        joinpath(tmp, "failed_stdout.log"),
-        joinpath(tmp, "failed_stderr.log"))
+    marker = "private-test-value"
+    failures = [(`/bin/sh -c "printf last; exit 2"`, "last"), (`./missing-command`, "")]
+    for (cmd, expected) in failures
+        err = try
+            Iduna.ThorAxeMSA._run_logged_command(
+                setenv(cmd, "TEST_MARKER" => marker), stdout_log, stderr_log)
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        message = sprint(showerror, err)
+        @test !occursin(marker, message)
+        @test occursin(stderr_log, message)
+        @test read(stdout_log, String) == expected
+    end
 
     query_workdir = joinpath(tmp, "query")
     tmp_gene_dir = joinpath(query_workdir, "ENSG00000000001")
@@ -158,6 +169,32 @@ mktempdir() do tmp
     write_test_ensembl_bundle(complete_ensembl)
     @test isempty(Iduna.ThorAxeMSA._missing_transcript_query_outputs(
         complete_ensembl))
+end
+
+@testset "Independent ThorAxe commands" begin
+    T = Iduna.ThorAxeMSA
+    batch = T._thoraxe_batch()
+    here = pwd()
+    before = copy(ENV)
+    unchanged() = pwd() == here && ENV == before
+    mktempdir() do tmp
+        entered = Threads.Atomic{Int}(0)
+        function runner(cmd)
+            Threads.atomic_add!(entered, 1)
+            timedwait(() -> entered[] == 2, 10) == :ok || error("Calls did not overlap")
+            @test unchanged()
+            @test cmd.env !== nothing
+            if first(cmd.exec) == "transcript_query"
+                @test cmd.dir == abspath(tmp)
+            end
+        end
+        @sync begin
+            Threads.@spawn batch("input", "output"; runner)
+            Threads.@spawn T._run_transcript_query_once(
+                "dummy", tmp, nothing, nothing, "out", "err"; runner)
+        end
+        @test unchanged()
+    end
 end
 
 mktempdir() do tmp
@@ -227,7 +264,7 @@ mktempdir() do tmp
     query_calls = Ref(0)
     query_runner = command -> begin
         query_calls[] += 1
-        write_test_ensembl_bundle(joinpath(pwd(), "ENSG00000000001"))
+        write_test_ensembl_bundle(joinpath(command.dir, "ENSG00000000001"))
         nothing
     end
     query_logs,
@@ -266,7 +303,7 @@ mktempdir() do tmp
         push!(captured_logs, (stdout_log, stderr_log))
         return command -> begin
             runner_calls[] += 1
-            write_test_ensembl_bundle(joinpath(pwd(), "ENSG00000000001"))
+            write_test_ensembl_bundle(joinpath(command.dir, "ENSG00000000001"))
             nothing
         end
     end

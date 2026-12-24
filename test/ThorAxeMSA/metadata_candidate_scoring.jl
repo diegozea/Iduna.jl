@@ -310,41 +310,27 @@ mktempdir() do tmp
 
     parallel_pid = 53.5
     parallel_lock = ReentrantLock()
-    parallel_write_lock = ReentrantLock()
-    parallel_call_kinds = Symbol[]
-    parallel_sample_threads = Int[]
+    full_calls = Ref(0)
+    sample_calls = Threads.Atomic{Int}(0)
     parallel_score_labels = String[]
-    function record_parallel_call!(kind::Symbol)
-        lock(parallel_lock)
-        try
-            push!(parallel_call_kinds, kind)
-            if kind === :sample
-                push!(parallel_sample_threads, Base.Threads.threadid())
-            end
-        finally
-            unlock(parallel_lock)
-        end
-    end
     parallel_thoraxe = (input_dir, run_root; identity, specieslist, phylosofs,
         runner) -> begin
-        record_parallel_call!(specieslist === nothing ? :full : :sample)
-        specieslist === nothing || sleep(0.02)
-        lock(parallel_write_lock)
-        try
-            write_fake_thoraxe_dir(joinpath(run_root, "thoraxe"))
-        finally
-            unlock(parallel_write_lock)
+        if specieslist === nothing
+            full_calls[] += 1
+        else
+            Threads.atomic_add!(sample_calls, 1)
+            # Check actual overlap, independent of which threads run the tasks.
+            if Threads.threadpoolsize() > 1
+                timedwait(() -> sample_calls[] >= 2, 10) == :ok ||
+                    error("Sample commands did not overlap")
+            end
         end
+        @lock parallel_lock write_fake_thoraxe_dir(joinpath(run_root, "thoraxe"))
         nothing
     end
     parallel_score = (reference_fasta, sample_fasta; logs_dir,
         label) -> begin
-        lock(parallel_lock)
-        try
-            push!(parallel_score_labels, String(label))
-        finally
-            unlock(parallel_lock)
-        end
+        @lock parallel_lock push!(parallel_score_labels, String(label))
         mkpath(logs_dir)
         write(joinpath(logs_dir, "$(label)_hhalign.out"), "fake\n")
         value = parse(Float64, last(split(String(label), '_')))
@@ -365,19 +351,17 @@ mktempdir() do tmp
         scoring_target, scoring_input, tmp, [parallel_pid], parallel_metadata;
         thoraxe_fn = parallel_thoraxe,
         score_fn = parallel_score))
-    @test count(==(:full), parallel_call_kinds) == 1
-    @test count(==(:sample), parallel_call_kinds) == 4
+    @test full_calls[] == 1
+    @test sample_calls[] == 4
     @test sort(parallel_score_labels) == ["species_subset_001",
         "species_subset_002", "species_subset_003", "species_subset_004"]
-    if Base.Threads.threadpoolsize() > 1
-        @test length(unique(parallel_sample_threads)) > 1
-    end
     @test parallel_row.epli == 2.5
     @test parallel_row.n_samples == 4
     parallel_scores = Iduna.ThorAxeMSA.DataFrame(
         Iduna.ThorAxeMSA.CSV.File(
         Iduna.ThorAxeMSA._pid_scores_path(tmp, parallel_pid)))
     @test parallel_scores.sample == 1:4
+    @test parallel_scores.epli_component == Float64.(1:4)
 
     common_pids = [54.0, 56.0]
     common_calls = Ref(0)

@@ -294,7 +294,7 @@ function _score_pid_candidates(target::ResolvedTarget,
         pid_sample_fraction::Real,
         sample_seed::UInt64,
         overwrite::Bool,
-        thoraxe_fn::Function = ThorAxe.thoraxe,
+        thoraxe_fn::Function = _thoraxe_batch(),
         score_fn = EPLI.hhsuite_identity_score,
         normalization = :comparable_positions)
     sampling_strategy = metadata.sampling_strategy
