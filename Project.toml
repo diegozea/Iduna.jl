@@ -27,10 +27,6 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 ThorAxe = "cf6a4a95-c6c1-4b3e-818d-24edc886ccb5"
 
-[sources]
-# Remove this review pin and raise the ThorAxe compat floor after ThorAxe.jl#9 ships.
-ThorAxe = {url = "https://github.com/diegozea/ThorAxe.jl.git", rev = "967c4caea7d4f6e2925924472bdd6c1d16e9db21"}
-
 [weakdeps]
 ClustalO_jll = "0dad4a17-6433-5fde-a0a0-daebbaba7b50"
 FAMSA_jll = "03e070a6-cabd-5a65-a0e2-949769773651"
@@ -71,7 +67,7 @@ SHA = "0.7"
 Scratch = "1"
 Statistics = "1"
 StatsBase = "0.34"
-ThorAxe = "0.9"
+ThorAxe = "0.10"
 kalign_jll = "3"
 julia = "1.12"
 
