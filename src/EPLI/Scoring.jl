@@ -69,17 +69,21 @@ end
 # Alignment Sample Summaries
 # --------------------------
 
-function _score_median(components::AbstractVector{Float64})
-    if iseven(length(components)) &&
-       any(x -> 0 < abs(x) < 2 * floatmin(Float64), components)
-        # Halving tiny inputs can lose precision even when their median is normal.
-        return setprecision(BigFloat, 256) do
-            setrounding(BigFloat, RoundNearest) do
-                Float64(median(BigFloat.(components)), RoundNearest)
-            end
-        end
+# TODO: Once Statistics releases a fix for JuliaStats/Statistics.jl#231 (PR #232),
+# set that release as the minimum Statistics version in Project.toml [compat].
+# Switch to median! and delete this helper and the "_median!" testset in
+# test/EPLI/normalization_arithmetic.jl.
+function _median!(v::Vector{Float64})
+    if isodd(length(v)) || isempty(v) || any(isnan, v)
+        return median!(v)
     end
-    return median(components)
+    k = length(v) ÷ 2
+    a, b = partialsort!(v, k:(k + 1))
+    # Halving tiny values first can lose precision. Add first when the sum is safe.
+    if max(abs(a), abs(b)) <= floatmax(Float64) / 2
+        return (a + b) / 2
+    end
+    return a / 2 + b / 2
 end
 
 function _score_alignment_samples(reference_msa_fasta::AbstractString,
@@ -122,7 +126,7 @@ function _score_alignment_samples(reference_msa_fasta::AbstractString,
         foreach(score_sample!, eachindex(sample_specs))
     end
 
-    epli = EPLIScore(_score_median([row.epli_component for row in rows]))
+    epli = EPLIScore(_median!([row.epli_component for row in rows]))
     if scores_path !== nothing
         mkpath(dirname(scores_path))
         CSV.write(scores_path, DataFrame(rows))

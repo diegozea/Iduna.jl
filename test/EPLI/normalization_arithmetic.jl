@@ -51,8 +51,7 @@
     tasks = [Threads.@spawn setprecision(BigFloat, bits) do
                  setrounding(BigFloat, RoundUp) do
                      before = (precision(BigFloat), rounding(BigFloat))
-                     results = [normalize(1e308, 100.0), normalize(tiny, 100.0),
-                         Iduna.EPLI._score_median(fill(nextfloat(floatmin(Float64)), 2))]
+                     results = [normalize(1e308, 100.0), normalize(tiny, 100.0)]
                      return (; before, after = (precision(BigFloat), rounding(BigFloat)),
                          results)
                  end
@@ -60,20 +59,23 @@
     for task in tasks
         result = fetch(task)
         @test result.before == result.after
-        @test result.results == [1e308, tiny, nextfloat(floatmin(Float64))]
+        @test result.results == [1e308, tiny]
     end
 end
 
-@testset "Medians near the Float64 underflow boundary" begin
+@testset "_median!" begin
     tiny = nextfloat(0.0)
-    @test Iduna.EPLI._score_median([tiny, tiny]) == tiny
-    @test Iduna.EPLI._score_median([tiny, 2 * tiny]) == 2 * tiny
-    @test Iduna.EPLI._score_median([-tiny, -tiny]) == -tiny
-    @test Iduna.EPLI._score_median([-tiny, tiny]) == 0.0
-    @test Iduna.EPLI._score_median([0.0, tiny]) == 0.0
-    @test Iduna.EPLI._score_median([tiny, tiny, tiny]) == tiny
-    @test Iduna.EPLI._score_median([floatmax(Float64), floatmax(Float64)]) ==
-          floatmax(Float64)
+    largest = floatmax(Float64)
+    @test_throws ArgumentError Iduna.EPLI._median!(Float64[])
+    @test isnan(Iduna.EPLI._median!([1.0, NaN]))
+    @test Iduna.EPLI._median!([tiny, tiny]) == tiny
+    @test Iduna.EPLI._median!([tiny, 2 * tiny]) == 2 * tiny
+    @test Iduna.EPLI._median!([-tiny, -tiny]) == -tiny
+    @test Iduna.EPLI._median!([-tiny, tiny]) == 0.0
+    @test Iduna.EPLI._median!([0.0, tiny]) == 0.0
+    @test Iduna.EPLI._median!([tiny, tiny, tiny]) == tiny
+    @test Iduna.EPLI._median!([5 * tiny, 1.0, -1.0, tiny]) == 3 * tiny
+    @test Iduna.EPLI._median!([largest, largest]) == largest
 
     smallest_normal = floatmin(Float64)
     for (a, b) in ((nextfloat(smallest_normal), nextfloat(smallest_normal)),
@@ -83,7 +85,7 @@ end
         # A normal result can still be wrong if a central input lost bits when halved.
         exact = sign * (Rational{BigInt}(a) + Rational{BigInt}(b)) / 2
         expected = Float64(BigFloat(exact, RoundNearest; precision = 256), RoundNearest)
-        @test Iduna.EPLI._score_median([sign * a, sign * b]) == expected
+        @test Iduna.EPLI._median!([sign * a, sign * b]) == expected
     end
 end
 

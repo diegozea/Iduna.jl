@@ -16,7 +16,7 @@ using DataFrames: DataFrame
 using MIToS.MSA: AbstractMultipleSequenceAlignment, AbstractSequence,
                  AnnotatedSequence, FASTA, FASTASequences, nsequences,
                  read_file, sequence_id, sequencenames, stringsequence, write_file
-using Statistics: median
+using Statistics: median!
 
 using ..Utils: EPLIScore, _finite_score, _file_sha256, _sample_indices, _sample_rng,
                _terminal_progress_enabled,
