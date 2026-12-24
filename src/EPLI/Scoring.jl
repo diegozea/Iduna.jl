@@ -69,6 +69,23 @@ end
 # Alignment Sample Summaries
 # --------------------------
 
+# TODO: Once Statistics releases a fix for JuliaStats/Statistics.jl#231 (PR #232),
+# set that release as the minimum Statistics version in Project.toml [compat].
+# Switch to median! and delete this helper and the "_median!" testset in
+# test/EPLI/normalization_arithmetic.jl.
+function _median!(v::Vector{Float64})
+    if isodd(length(v)) || isempty(v) || any(isnan, v)
+        return median!(v)
+    end
+    k = length(v) ÷ 2
+    a, b = partialsort!(v, k:(k + 1))
+    # Halving tiny values first can lose precision. Add first when the sum is safe.
+    if max(abs(a), abs(b)) <= floatmax(Float64) / 2
+        return (a + b) / 2
+    end
+    return a / 2 + b / 2
+end
+
 function _score_alignment_samples(reference_msa_fasta::AbstractString,
         sample_specs::AbstractVector;
         score_fn = hhsuite_identity_score,
@@ -109,7 +126,7 @@ function _score_alignment_samples(reference_msa_fasta::AbstractString,
         foreach(score_sample!, eachindex(sample_specs))
     end
 
-    epli = EPLIScore(median([row.epli_component for row in rows]))
+    epli = EPLIScore(_median!([row.epli_component for row in rows]))
     if scores_path !== nothing
         mkpath(dirname(scores_path))
         CSV.write(scores_path, DataFrame(rows))
